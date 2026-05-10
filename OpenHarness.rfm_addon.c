@@ -10,6 +10,8 @@
 
 extern void add_toolbar_buttons(GtkWidget ***buttons, const RFM_ToolButton button_definitions[], const size_t size);
 extern void remove_toolbar_buttons(GtkWidget ***buttons, const size_t size);
+extern void CancelReadInput(RFM_ChildAttribs *childAttribs);
+extern void ResumeReadInput();
 
 #ifdef rfmChinese
    #define OH_BUTTON_NAME "OpenHarness AI"
@@ -114,6 +116,7 @@ static void oh_toolbar_button_func(struct RFM_ToolButton *button) {
         Py_DECREF(pyEmpty);
     }
 
+    CancelReadInput(NULL);
     /* ── start continuous conversation (blocking) ────────────────── */
     {
         PyObject *pAsk = PyObject_GetAttrString(py_oh_instance, "ask");
@@ -129,6 +132,7 @@ static void oh_toolbar_button_func(struct RFM_ToolButton *button) {
     }
 
     PyGILState_Release(gstate);
+    ResumeReadInput();
 }
 
 /* ── Toolbar button definition ──────────────────────────────────────── */

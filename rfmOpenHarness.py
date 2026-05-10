@@ -299,8 +299,10 @@ class RFMOpenHarness:
         from openharness.ui.runtime import handle_line
         from openharness.engine.query import MaxTurnsExceeded
 
+        sys.stderr.write("\n")
         sys.stderr.write("┌─ OpenHarness continuous mode ──────────────┐\n")
         sys.stderr.write("│  Type /quit or /exit to return to rfm      │\n")
+        sys.stderr.write("│  Type /help for available commands         │\n")
         sys.stderr.write("└────────────────────────────────────────────┘\n")
         sys.stderr.flush()
 
