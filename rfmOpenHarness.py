@@ -32,6 +32,23 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+# ── fix terminal experience inside rfm's embedded Python ──────────
+# rfm inherits the terminal but Python's stdio defaults to ASCII/latin-1
+# when not connected to a proper TTY. Force UTF-8 so emoji and box-drawing
+# characters render correctly.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+# Enable GNU readline so arrow keys, history, and line editing work
+# inside Python's input() — this is what makes ← → work instead of
+# printing ^[[D ^[[C.
+try:
+    import readline
+except ImportError:
+    pass
+
 # ── ensure OpenHarness is importable ──────────────────────────────────
 # This file lives in the addon directory (e.g. ~/OpenHarness/).
 # The addon C code adds addon_dir to sys.path before importing this module.
@@ -64,9 +81,9 @@ if _OH_VENV and os.path.isdir(_OH_VENV):
 # ── permission prompt (terminal-based, since rfm inherits stdin/stdout) ─
 async def _rfm_permission_prompt(tool_name: str, reason: str) -> bool:
     """Ask user for permission via terminal — works because rfm inherits stdin/stdout."""
-    # Print a clear prompt
-    sys.stderr.write(f"\n🔐 Allow tool?  tool='{tool_name}'  reason='{reason}'\n")
-    sys.stderr.flush()
+    from rich.console import Console
+    console = Console(force_terminal=True, stderr=True)
+    console.print(f"\n[bold yellow]Allow tool?[/bold yellow]  tool=[cyan]{tool_name}[/cyan]  reason=[dim]{reason}[/dim]")
     try:
         answer = input("  [y/N] → ").strip().lower()
     except EOFError:
@@ -76,8 +93,9 @@ async def _rfm_permission_prompt(tool_name: str, reason: str) -> bool:
 
 async def _rfm_ask_user(question: str) -> str:
     """Ask the user a question via terminal."""
-    sys.stderr.write(f"\n❓ {question}\n")
-    sys.stderr.flush()
+    from rich.console import Console
+    console = Console(force_terminal=True, stderr=True)
+    console.print(f"\n[bold yellow]?[/bold yellow] {question}")
     try:
         return input("  > ").strip()
     except EOFError:
@@ -85,10 +103,14 @@ async def _rfm_ask_user(question: str) -> str:
 
 
 class _StreamRenderer:
-    """Collects streaming output from the agent, prints to stdout."""
+    """Collects streaming output from the agent, prints to stdout with color."""
 
     def __init__(self) -> None:
         self.collected_text = ""
+        # force_terminal=True ensures rich uses ANSI colors even when
+        # stdout is not detected as a TTY (common inside rfm's embedded Python).
+        from rich.console import Console
+        self._console = Console(force_terminal=True, color_system="auto")
 
     def reset(self) -> None:
         self.collected_text = ""
@@ -104,24 +126,18 @@ class _StreamRenderer:
         )
         if isinstance(event, AssistantTextDelta):
             self.collected_text += event.text
-            sys.stdout.write(event.text)
-            sys.stdout.flush()
+            self._console.print(event.text, end="", markup=False, highlight=False)
         elif isinstance(event, AssistantTurnComplete):
-            sys.stdout.write("\n")
-            sys.stdout.flush()
+            self._console.print()
         elif isinstance(event, ErrorEvent):
-            sys.stderr.write(f"\n❌ {event.message}\n")
-            sys.stderr.flush()
+            self._console.print(f"\n[red bold]\u2717 {event.message}[/red bold]")
         elif isinstance(event, StatusEvent) and event.message:
-            sys.stderr.write(f"  … {event.message}\n")
-            sys.stderr.flush()
+            self._console.print(f"  [dim]\u2026 {event.message}[/dim]")
         elif isinstance(event, ToolExecutionStarted):
-            sys.stderr.write(f"  🔧 {event.tool_name} ...\n")
-            sys.stderr.flush()
+            self._console.print(f"  [bold cyan]\u2699 {event.tool_name}[/bold cyan] ...")
         elif isinstance(event, ToolExecutionCompleted):
             if event.is_error:
-                sys.stderr.write(f"  ❌ {event.tool_name} failed\n")
-            sys.stderr.flush()
+                self._console.print(f"  [red]\u2717 {event.tool_name} failed[/red]")
 
 
 class RFMOpenHarness:
@@ -232,6 +248,8 @@ class RFMOpenHarness:
             start_runtime,
         )
         import openharness
+        from rich.console import Console
+        console = Console(force_terminal=True)
 
         # Build runtime with default system prompt (no override)
         self._bundle = await build_runtime(
@@ -255,13 +273,14 @@ class RFMOpenHarness:
         # Register rfm-specific tools
         _register_rfm_tools(self._bundle.tool_registry)
 
-        sys.stderr.write(f"🤖 OpenHarness ready (model={self._bundle.engine.model})\n")
-        sys.stderr.flush()
+        console.print(f"[green]OpenHarness ready[/green] [dim](model={self._bundle.engine.model})[/dim]")
 
     async def _async_ask(self, prompt: str) -> str:
         """Single-turn: inject rfm state, ask, return response."""
         from openharness.ui.runtime import handle_line
         from openharness.engine.query import MaxTurnsExceeded
+        from rich.console import Console
+        console = Console(force_terminal=True)
 
         self._renderer.reset()
 
@@ -274,8 +293,7 @@ class RFMOpenHarness:
             self._bundle.engine.set_system_prompt(self._base_system_prompt + rfm_state)
 
         async def _print_system(msg: str) -> None:
-            sys.stderr.write(f"{msg}\n")
-            sys.stderr.flush()
+            console.print(f"[yellow]{msg}[/yellow]")
 
         async def _clear() -> None:
             pass
@@ -289,8 +307,7 @@ class RFMOpenHarness:
                 clear_output=_clear,
             )
         except MaxTurnsExceeded:
-            sys.stderr.write("⏱️  Max turns exceeded.\n")
-            sys.stderr.flush()
+            console.print("[yellow]\u23f1  Max turns exceeded.[/yellow]")
 
         return self._renderer.collected_text
 
@@ -298,20 +315,19 @@ class RFMOpenHarness:
         """Continuous conversation loop.  Reads from stdin until /quit."""
         from openharness.ui.runtime import handle_line
         from openharness.engine.query import MaxTurnsExceeded
+        from rich.console import Console
+        console = Console(force_terminal=True)
 
-        sys.stderr.write("\n")
-        sys.stderr.write("┌─ OpenHarness continuous mode ──────────────┐\n")
-        sys.stderr.write("│  Type /quit or /exit to return to rfm      │\n")
-        sys.stderr.write("│  Type /help for available commands         │\n")
-        sys.stderr.write("└────────────────────────────────────────────┘\n")
-        sys.stderr.flush()
+        console.print()
+        console.print("[bold]OpenHarness continuous mode[/bold]")
+        console.print("[dim]Type /quit or /exit to return to rfm; /help for available commands[/dim]")
+        console.print()
 
         prompt = initial_prompt.strip()
         collected = ""
 
         async def _print_system(msg: str) -> None:
-            sys.stderr.write(f"{msg}\n")
-            sys.stderr.flush()
+            console.print(f"[yellow]{msg}[/yellow]")
 
         async def _clear() -> None:
             pass
@@ -328,21 +344,18 @@ class RFMOpenHarness:
                         clear_output=_clear,
                     )
                 except MaxTurnsExceeded:
-                    sys.stderr.write("⏱️  Max turns exceeded.\n")
-                    sys.stderr.flush()
+                    console.print("[yellow]\u23f1  Max turns exceeded.[/yellow]")
                 collected += self._renderer.collected_text
 
             # Read next prompt from user via stdin
             try:
                 next_input = input("oh> ").strip()
             except (EOFError, KeyboardInterrupt):
-                sys.stderr.write("\n👋 Returning to rfm\n")
-                sys.stderr.flush()
+                console.print("[dim]Returning to rfm[/dim]")
                 break
 
             if next_input in ("/quit", "/exit", "/q"):
-                sys.stderr.write("👋 Returning to rfm\n")
-                sys.stderr.flush()
+                console.print("[dim]Returning to rfm[/dim]")
                 break
 
             if next_input:
@@ -354,10 +367,11 @@ class RFMOpenHarness:
 
     async def _async_shutdown(self) -> None:
         from openharness.ui.runtime import close_runtime
+        from rich.console import Console
+        console = Console(force_terminal=True)
         if self._bundle is not None:
             await close_runtime(self._bundle)
-        sys.stderr.write("🤖 OpenHarness shut down.\n")
-        sys.stderr.flush()
+        console.print("[dim]OpenHarness shut down.[/dim]")
 
 
 # ── singleton ────────────────────────────────────────────────────────
