@@ -10,6 +10,7 @@
 
 extern void add_toolbar_buttons(GtkWidget ***buttons, const RFM_ToolButton button_definitions[], const size_t size);
 extern void remove_toolbar_buttons(GtkWidget ***buttons, const size_t size);
+extern const stdin_cmd_interpretor stdin_cmd_interpretors[];
 //extern void CancelReadInput(RFM_ChildAttribs *childAttribs);
 //extern void ResumeReadInput();
 
@@ -103,13 +104,13 @@ static void cmdOpenHarness(wordexp_t *parsed_msg, GString* readline_result_strin
     PyGILState_Release(gstate);
 }
 
-//TODO:目前rfm里面还不支持RunCmd里面放builtin cmd.
-//const char* oh_builtin_cmd[] = {"oh", "-c",NULL};
-///* ── Toolbar button definition ──────────────────────────────────────── */
-//RFM_ToolButton tool_buttons_local[] = {
-//    /* name            icon  func                       RunCmd  SRV    DV    Accel  tooltip               showCondition */
-//    { OH_NAME,         NULL, NULL,            oh_builtin_cmd,   TRUE,  TRUE, 0,     OH_BUTTON_TOOLTIP,     NULL },
-//};
+//目前rfm里面还不支持RunCmd里面放builtin cmd.
+const char* oh_builtin_cmd[] = { NULL, "oh -c", NULL };
+/* ── Toolbar button definition ──────────────────────────────────────── */
+RFM_ToolButton tool_buttons_local[] = {
+    /* name            icon  func                       RunCmd  SRV    DV    Accel  tooltip               showCondition */
+    { OH_NAME,         NULL, NULL,            oh_builtin_cmd,   TRUE,  TRUE, 0,     OH_BUTTON_TOOLTIP,     NULL },
+};
 
 RFM_builtinCMD builtinCMD_local[] = {
          {"oh",  cmdOpenHarness,     OH_NAME},
@@ -120,8 +121,9 @@ RFM_builtinCMD builtinCMD_local[] = {
 void rfm_local_enter(char *Addon_dir) {
     fprintf(stderr, "rfm_local_enter: OpenHarness addon loaded from %s\n", Addon_dir);
     addon_resource.addon_dir = strdup(Addon_dir);
-//    addon_resource.toolbar_button_definitions_local = tool_buttons_local;
-//    addon_resource.toolbar_button_definitions_local_array_size = G_N_ELEMENTS(tool_buttons_local);
+    oh_builtin_cmd[0] = stdin_cmd_interpretors[0].name;//stdin_cmd_interpretors 中没有专门针对builtin cmd的项，用default代替，因为parse_and_exec_builtin_cmd 会执行在前面
+    addon_resource.toolbar_button_definitions_local = tool_buttons_local;
+    addon_resource.toolbar_button_definitions_local_array_size = G_N_ELEMENTS(tool_buttons_local);
     addon_resource.builtinCMD_definitions_local = builtinCMD_local;
     addon_resource.builtinCMD_definitions_local_array_size = G_N_ELEMENTS(builtinCMD_local);
 }
