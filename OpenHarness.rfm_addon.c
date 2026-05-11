@@ -116,7 +116,7 @@ static void oh_toolbar_button_func(struct RFM_ToolButton *button) {
         Py_DECREF(pyEmpty);
     }
 
-    CancelReadInput(NULL);
+    if (button) CancelReadInput(NULL);//button 为NULL表示从 oh builtin cmd -> cmdOpenHarness 这边调用.
     /* ── start continuous conversation (blocking) ────────────────── */
     {
         PyObject *pAsk = PyObject_GetAttrString(py_oh_instance, "ask");
@@ -132,13 +132,21 @@ static void oh_toolbar_button_func(struct RFM_ToolButton *button) {
     }
 
     PyGILState_Release(gstate);
-    ResumeReadInput();
+    if (button) ResumeReadInput();
+}
+
+static void cmdOpenHarness(wordexp_t * parsed_msg, GString* readline_result_string_after_file_name_substitution, RFM_ChildAttribs* childAttribs){
+    oh_toolbar_button_func(NULL);
 }
 
 /* ── Toolbar button definition ──────────────────────────────────────── */
 RFM_ToolButton tool_buttons_local[] = {
     /* name            icon  func                       RunCmd  SRV    DV    Accel  tooltip               showCondition */
     { OH_BUTTON_NAME,  NULL, oh_toolbar_button_func,    NULL,   TRUE,  TRUE, 0,     OH_BUTTON_TOOLTIP,     NULL },
+};
+
+RFM_builtinCMD builtinCMD_local[] = {
+         {"oh",  cmdOpenHarness,     "OpenHarness AI agent"},
 };
 
 /* ── rfm_local_enter / rfm_local_leave ──────────────────────────────── */
@@ -148,6 +156,8 @@ void rfm_local_enter(char *Addon_dir) {
     addon_resource.addon_dir = strdup(Addon_dir);
     addon_resource.toolbar_button_definitions_local = tool_buttons_local;
     addon_resource.toolbar_button_definitions_local_array_size = G_N_ELEMENTS(tool_buttons_local);
+    addon_resource.builtinCMD_definitions_local = builtinCMD_local;
+    addon_resource.builtinCMD_definitions_local_array_size = G_N_ELEMENTS(builtinCMD_local);
 }
 
 void rfm_local_leave() {
