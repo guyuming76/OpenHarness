@@ -22,7 +22,6 @@ It lives alongside the addon .c file (addon_dir).
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import logging
 import os
@@ -62,86 +61,25 @@ if _OH_VENV and os.path.isdir(_OH_VENV):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Arg parser — mirrors the full oh CLI argument set
+#  Arg parser — reuses OH's own Click parser (no duplication)
 # ═══════════════════════════════════════════════════════════════════════
 
-def _build_oh_argparser() -> argparse.ArgumentParser:
-    """Build an ArgumentParser that mirrors the oh CLI's full argument set."""
-    p = argparse.ArgumentParser(
-        prog="oh",
-        description="Oh my Harness! An AI-powered coding assistant.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Starts an interactive session by default, "
-               "use -p/--print for non-interactive output.",
-    )
-    p.add_argument("--version", "-v", action="version",
-                   version="OpenHarness (rfm embedded)")
+def _parse_oh_args(args: list[str]) -> dict | None:
+    """Parse OH CLI args using OH's own typer/Click argument definitions.
 
-    g = p.add_argument_group("Session")
-    g.add_argument("--continue", "-c", dest="continue_session",
-                   action="store_true",
-                   help="Continue the most recent conversation in the current directory")
-    g.add_argument("--resume", "-r", metavar="TEXT",
-                   help="Resume a conversation by session ID, or open picker")
-    g.add_argument("--name", "-n", metavar="TEXT",
-                   help="Set a display name for this session")
+    Returns a dict of parsed params, or None when --help/--version was
+    requested (output already printed to stdout by Click).
+    """
+    import click
+    from openharness.cli import app
+    from typer.main import get_command
 
-    g = p.add_argument_group("Model & Effort")
-    g.add_argument("--model", "-m",
-                   help="Model alias (e.g. 'sonnet', 'opus') or full model ID")
-    g.add_argument("--effort",
-                   help="Effort level for the session (low, medium, high, max)")
-    g.add_argument("--verbose", action="store_true",
-                   help="Override verbose mode setting from config")
-    g.add_argument("--max-turns", type=int,
-                   help="Maximum number of agentic turns")
-
-    g = p.add_argument_group("Output")
-    g.add_argument("--print", "-p", dest="print_mode", metavar="TEXT",
-                   help="Print response and exit. Pass your prompt as the value: -p 'your prompt'")
-    g.add_argument("--output-format",
-                   help="Output format with --print: text (default), json, or stream-json")
-    g.add_argument("--dry-run", action="store_true",
-                   help="Preview resolved runtime config without executing the model or tools")
-
-    g = p.add_argument_group("Permissions")
-    g.add_argument("--permission-mode",
-                   help="Permission mode: default, plan, or full_auto")
-    g.add_argument("--dangerously-skip-permissions", action="store_true",
-                   help="Bypass all permission checks (only for sandboxed environments)")
-    g.add_argument("--allowed-tools", nargs="*",
-                   help="Comma or space-separated list of tool names to allow")
-    g.add_argument("--disallowed-tools", nargs="*",
-                   help="Comma or space-separated list of tool names to deny")
-
-    g = p.add_argument_group("System & Context")
-    g.add_argument("--system-prompt", "-s",
-                   help="Override the default system prompt")
-    g.add_argument("--append-system-prompt",
-                   help="Append text to the default system prompt")
-    g.add_argument("--settings",
-                   help="Path to a JSON settings file or inline JSON string")
-    g.add_argument("--base-url",
-                   help="Anthropic-compatible API base URL")
-    g.add_argument("--api-key", "-k",
-                   help="API key (overrides config and environment)")
-    g.add_argument("--bare", action="store_true",
-                   help="Minimal mode: skip hooks, plugins, MCP, and auto-discovery")
-    g.add_argument("--api-format",
-                   help="API format: 'anthropic' (default), 'openai', or 'copilot'")
-    g.add_argument("--theme",
-                   help="TUI theme: default, dark, minimal, cyberpunk, solarized, or custom name")
-
-    g = p.add_argument_group("Advanced")
-    g.add_argument("--debug", "-d", action="store_true",
-                   help="Enable debug logging")
-    g.add_argument("--mcp-config", nargs="*",
-                   help="Load MCP servers from JSON files or strings")
-
-    return p
-
-
-_oh_argparser = _build_oh_argparser()
+    click_cmd = get_command(app)
+    try:
+        ctx = click_cmd.make_context("oh", list(args))
+    except click.exceptions.Exit:
+        return None  # --help / --version already handled
+    return ctx.params
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -237,33 +175,32 @@ class RFMOpenHarness:
     def run(self, args: list[str]) -> None:
         """Parse OH CLI args and execute.  Called from cmdOpenHarness in C.
 
-        All argument parsing happens here so that new OH CLI flags are
-        automatically recognised without C-side changes.
+        Reuses OH's own typer/Click argument parser — no duplicated arg
+        definitions.  New OH CLI flags are automatically recognised.
         """
-        try:
-            parsed = _oh_argparser.parse_args(args)
-        except SystemExit:
-            return  # --help / --version / parse error already printed
+        params = _parse_oh_args(args)
+        if params is None:
+            return  # --help / --version already printed by Click
 
         cur_path = os.environ.get("PWD") or os.environ.get("HOME") or "/"
 
         self.init(
             cur_path=cur_path,
-            model=parsed.model,
-            api_key=parsed.api_key,
-            base_url=parsed.base_url,
-            api_format=parsed.api_format,
-            system_prompt=parsed.system_prompt,
-            permission_mode=parsed.permission_mode,
-            effort=parsed.effort,
-            max_turns=parsed.max_turns or 0,
-            debug=parsed.debug,
+            model=params.get("model"),
+            api_key=params.get("api_key"),
+            base_url=params.get("base_url"),
+            api_format=params.get("api_format"),
+            system_prompt=params.get("system_prompt"),
+            permission_mode=params.get("permission_mode"),
+            effort=params.get("effort"),
+            max_turns=params.get("max_turns") or 0,
+            debug=params.get("debug", False),
         )
 
         self.set_rfm_state(cur_path, [])
 
-        if parsed.print_mode is not None:
-            self.ask(parsed.print_mode.strip(), continuous=False)
+        if params.get("print_mode") is not None:
+            self.ask(params["print_mode"].strip(), continuous=False)
         else:
             self.ask("", continuous=True)
 
