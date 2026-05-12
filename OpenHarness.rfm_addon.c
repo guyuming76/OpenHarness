@@ -11,15 +11,20 @@
 extern void add_toolbar_buttons(GtkWidget ***buttons, const RFM_ToolButton button_definitions[], const size_t size);
 extern void remove_toolbar_buttons(GtkWidget ***buttons, const size_t size);
 extern const stdin_cmd_interpretor stdin_cmd_interpretors[];
+extern int ProcessJsonInCmdOutputFromSearchResult(CALLER_OWN gchar *oneline, gboolean new_search, const char** cmdtemplate, const RFM_FileAttributes* fileAttributes, RFM_ChildAttribs* child_attribs);
 //extern void CancelReadInput(RFM_ChildAttribs *childAttribs);
 //extern void ResumeReadInput();
 
 #ifdef rfmChinese
    #define OH_NAME "OpenHarness 智能体"
    #define OH_BUTTON_TOOLTIP "启动 OpenHarness AI 连续对话"
+   #define OH_SESSION_LIST "OpenHarness 会话列表"
+   #define OH_SESSION_DETAIL "OpenHarness 会话详情"
 #else
    #define OH_NAME "OpenHarness AI"
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
+   #define OH_SESSION_LIST "OpenHarness session list"
+   #define OH_SESSION_DETAIL "OpenHarness session detail"
 #endif
 
 RFM_ADDON_RESOURCE_TYPE addon_resource = {0};
@@ -106,14 +111,30 @@ static void cmdOpenHarness(wordexp_t *parsed_msg, GString* readline_result_strin
 
 //目前rfm里面还不支持RunCmd里面放builtin cmd.
 const char* oh_builtin_cmd[] = { NULL, "oh -c", NULL };
+const char* oh_session_list[] = {NULL, "locate .openharness/data/sessions/|grep \".json\"|xargs ls -lt --time-style=full-iso | awk -v OFS=\"$RFM_SearchResultColumnSeperator\" '{print $9,$6}'"RFM_SearchResultTypeNamePrefix"multitype",NULL};
 /* ── Toolbar button definition ──────────────────────────────────────── */
 RFM_ToolButton tool_buttons_local[] = {
     /* name            icon  func                       RunCmd  SRV    DV    Accel  tooltip               showCondition */
     { OH_NAME,         NULL, NULL,            oh_builtin_cmd,   TRUE,  TRUE, 0,     OH_BUTTON_TOOLTIP,     NULL },
+    { OH_SESSION_LIST, NULL, NULL,            oh_session_list,  TRUE,  TRUE, 0,     NULL,                  NULL },
+};
+
+const char* oh_show_session_detail[] = {NULL, "./rfmOHshowSession.sh ",NULL};
+#define OH_SESSION_FILENAME_RULE "*/.openharness/data/sessions/*.json"
+
+static RFM_MenuItem filemenu_local[] = {
+   /* name                    mime root     mime sub type       filenameSuffix             searchResultType      func         runCmd                        showCondition   */
+   {OH_SESSION_DETAIL,       "application","json",              OH_SESSION_FILENAME_RULE,      NULL,               NULL,       oh_show_session_detail,       NULL },
 };
 
 RFM_builtinCMD builtinCMD_local[] = {
          {"oh",  cmdOpenHarness,     OH_NAME},
+};
+
+static const char* oh_session_detail_to_json[]={ NULL,"./rfmOHshowSession.sh %s|./rfmOHsession2md.sh|extractJsonFromMarkdown 0 ",NULL};
+RFM_SearchResultType searchresultTypes[] = {
+//name	                      SearchResultLineProcessingFunc                  showcolumn     SearchResultColumnSeperator  cmdTemplate                                Description
+{ OH_SESSION_FILENAME_RULE,   ProcessJsonInCmdOutputFromSearchResult,           NULL,          NULL,                       oh_session_detail_to_json,                    "" },
 };
 
 /* ── rfm_local_enter / rfm_local_leave ──────────────────────────────── */
@@ -122,10 +143,17 @@ void rfm_local_enter(char *Addon_dir) {
     fprintf(stderr, "rfm_local_enter: OpenHarness addon loaded from %s\n", Addon_dir);
     addon_resource.addon_dir = strdup(Addon_dir);
     oh_builtin_cmd[0] = stdin_cmd_interpretors[0].name;//stdin_cmd_interpretors 中没有专门针对builtin cmd的项，用default代替，因为parse_and_exec_builtin_cmd 会执行在前面
+    oh_session_list[0] = stdin_cmd_interpretors[0].name;
+    oh_show_session_detail[0] = stdin_cmd_interpretors[0].name;
+    oh_session_detail_to_json[0] = stdin_cmd_interpretors[0].name;
+    addon_resource.file_menuitem_definitions_local = filemenu_local;
+    addon_resource.file_menuitem_definitions_local_array_size = G_N_ELEMENTS(filemenu_local);
     addon_resource.toolbar_button_definitions_local = tool_buttons_local;
     addon_resource.toolbar_button_definitions_local_array_size = G_N_ELEMENTS(tool_buttons_local);
     addon_resource.builtinCMD_definitions_local = builtinCMD_local;
     addon_resource.builtinCMD_definitions_local_array_size = G_N_ELEMENTS(builtinCMD_local);
+    addon_resource.searchresulttypes = searchresultTypes;
+    addon_resource.searchresulttypes_array_size = G_N_ELEMENTS(searchresultTypes);
 }
 
 void rfm_local_leave() {
