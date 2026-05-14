@@ -177,6 +177,8 @@ class RFMOpenHarness:
 
         Reuses OH's own typer/Click argument parser — no duplicated arg
         definitions.  New OH CLI flags are automatically recognised.
+        Session loading is delegated to session_storage.resolve_session_params
+        so there is a single source of truth shared with the CLI.
         """
         params = _parse_oh_args(args)
         if params is None:
@@ -185,29 +187,23 @@ class RFMOpenHarness:
         # Priority: --cwd flag (set from selected file context) > rfm PWD
         cur_path = params.get("cwd") or os.environ.get("PWD") or os.environ.get("HOME") or "/"
 
-        # Handle --resume (session continuation from file context menu)
+        # Delegate session resolution to OH's shared helper
+        from openharness.services.session_storage import resolve_session_params
+
+        resolved = resolve_session_params(
+            cwd=cur_path,
+            continue_session=params.get("continue_session", False),
+            resume=params.get("resume"),
+            model=params.get("model"),
+        )
         restore_messages = None
         restore_tool_metadata = None
-        resume = params.get("resume")
-        continue_session = params.get("continue_session")
-        if continue_session or resume is not None:
-            from openharness.services.session_storage import (
-                load_session_by_id,
-                load_session_snapshot,
-            )
-            if continue_session:
-                session_data = load_session_snapshot(cur_path)
-            elif resume == "" or resume is None:
-                # --resume with no value: show picker (not applicable for rfm context menu)
-                session_data = None
-            else:
-                session_data = load_session_by_id(cur_path, resume)
-            if session_data:
-                cur_path = session_data.get("cwd") or cur_path
-                restore_messages = session_data.get("messages")
-                restore_tool_metadata = session_data.get("tool_metadata")
-                if not params.get("model"):
-                    params["model"] = session_data.get("model")
+        if resolved is not None:
+            cur_path = resolved["cwd"]
+            restore_messages = resolved["restore_messages"]
+            restore_tool_metadata = resolved["restore_tool_metadata"]
+            if not params.get("model"):
+                params["model"] = resolved["model"]
 
         self.init(
             cur_path=cur_path,
