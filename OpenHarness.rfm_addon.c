@@ -20,11 +20,15 @@ extern int ProcessJsonInCmdOutputFromSearchResult(CALLER_OWN gchar *oneline, gbo
    #define OH_BUTTON_TOOLTIP "启动 OpenHarness AI 连续对话"
    #define OH_SESSION_LIST "OpenHarness 会话列表"
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
+   #define OH_SESSION_RESUME "OpenHarness 会话延续"
+   #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
 #else
    #define OH_NAME "OpenHarness AI"
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
    #define OH_SESSION_LIST "OpenHarness session list"
    #define OH_SESSION_DETAIL "OpenHarness session detail"
+   #define OH_SESSION_RESUME "OpenHarness session resume"
+   #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
 #endif
 
 RFM_ADDON_RESOURCE_TYPE addon_resource = {0};
@@ -87,9 +91,38 @@ static void cmdOpenHarness(wordexp_t *parsed_msg, GString* readline_result_strin
     }
 
     /* ── Build Python list of args (skip we_wordv[0] == "oh") ────── */
-    PyObject *py_args = PyList_New(parsed_msg->we_wordc > 0 ? parsed_msg->we_wordc - 1 : 0);
+    /* Also check childAttribs->env for cwd / session-id to inject --cwd / --resume */
+    gchar *cwd_value = NULL;
+    gchar *session_id_value = NULL;
+    if (childAttribs && childAttribs->env) {
+        for (gchar **envp = childAttribs->env; *envp != NULL; envp++) {
+            if (g_str_has_prefix(*envp, "cwd=")) {
+                cwd_value = *envp + 4;
+            } else if (g_str_has_prefix(*envp, "session-id=")) {
+                session_id_value = *envp + 11;
+            }
+        }
+    }
+
+    int extra_args = 0;
+    if (cwd_value)       extra_args += 2;  /* --cwd <value> */
+    if (session_id_value) extra_args += 2; /* --resume <value> */
+
+    int base_argc = parsed_msg->we_wordc > 0 ? (int)(parsed_msg->we_wordc) - 1 : 0;
+    PyObject *py_args = PyList_New(base_argc + extra_args);
+    int idx = 0;
+
     for (size_t i = 1; i < parsed_msg->we_wordc; i++) {
-        PyList_SET_ITEM(py_args, i - 1, PyUnicode_FromString(parsed_msg->we_wordv[i]));
+        PyList_SET_ITEM(py_args, idx++, PyUnicode_FromString(parsed_msg->we_wordv[i]));
+    }
+
+    if (cwd_value) {
+        PyList_SET_ITEM(py_args, idx++, PyUnicode_FromString("--cwd"));
+        PyList_SET_ITEM(py_args, idx++, PyUnicode_FromString(cwd_value));
+    }
+    if (session_id_value) {
+        PyList_SET_ITEM(py_args, idx++, PyUnicode_FromString("--resume"));
+        PyList_SET_ITEM(py_args, idx++, PyUnicode_FromString(session_id_value));
     }
 
     /* ── Call rfmOpenHarness.run(args) ───────────────────────────── */
@@ -120,11 +153,16 @@ RFM_ToolButton tool_buttons_local[] = {
 };
 
 const char* oh_show_session_detail[] = {NULL, "./rfmOHshowSession.sh ",NULL};
+//rfmOHGetSessionResumeCmdFromSessionJsonFullPath.sh, 根据选择的oh session json文件完整路径, 得到 oh --cwd 从%s获得的项目目录 --resume 从%s获得的sessionid, 生成 oh --cwd xxx --resume sessionid 后，因为命令后&，新终端打开，不会执行内置oh命令，要保证openharness 安装 oh命令可用
+const char* oh_resume_session_newTerm[] = {NULL,"$(./rfmOHGetSessionResumeCmdFromSessionJsonFullPath.sh %s) & ",NULL};
+const char* oh_resume_session[] = {NULL,"oh",NULL};//这里调用的是下面定义builtin cmd oh
 #define OH_SESSION_FILENAME_RULE "*/.openharness/data/sessions/*.json"
-
 static RFM_MenuItem filemenu_local[] = {
    /* name                    mime root     mime sub type       filenameSuffix             searchResultType      func         runCmd                        showCondition   */
    {OH_SESSION_DETAIL,       "application","json",              OH_SESSION_FILENAME_RULE,      NULL,               NULL,       oh_show_session_detail,       NULL },
+   {OH_SESSION_RESUME_newTerm,"application","json",             OH_SESSION_FILENAME_RULE,      NULL,               NULL,       oh_resume_session_newTerm,    NULL },
+//在 oh_resume_session_newTerm 中，不需要查询结果页面提供的cwd和session-id字段，而是命令自己从session json文件中取，所以就不限定特定 searchResultType下显示，只限定filenameSuffix规范
+   {OH_SESSION_RESUME,       "application","json",              OH_SESSION_FILENAME_RULE, OH_SESSION_FILENAME_RULE,NULL,       oh_resume_session,            NULL },
 };
 
 RFM_builtinCMD builtinCMD_local[] = {
@@ -146,6 +184,8 @@ void rfm_local_enter(char *Addon_dir) {
     oh_session_list[0] = stdin_cmd_interpretors[0].name;
     oh_show_session_detail[0] = stdin_cmd_interpretors[0].name;
     oh_session_detail_to_json[0] = stdin_cmd_interpretors[0].name;
+    oh_resume_session_newTerm[0] = stdin_cmd_interpretors[0].name;
+    oh_resume_session[0] = stdin_cmd_interpretors[0].name;
     addon_resource.file_menuitem_definitions_local = filemenu_local;
     addon_resource.file_menuitem_definitions_local_array_size = G_N_ELEMENTS(filemenu_local);
     addon_resource.toolbar_button_definitions_local = tool_buttons_local;

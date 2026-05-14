@@ -9,5 +9,23 @@ while IFS= read -r line; do
     if [[ "$line" == "[user] "* ]]; then
         echo "${line#"[user] "}"
         echo ""
+    elif [[ "$line" == "[cwd] "* ]]; then
+        cwd="${line#"[cwd] "}"
+    elif [[ "$line" == "[session_id] "* ]]; then
+        sid="${line#"[session_id] "}"
     fi
 done
+
+if [ -n "${cwd:-}" ]; then
+    echo "# cwd"
+    echo ""
+    echo "$cwd"
+    echo ""
+fi
+
+if [ -n "${sid:-}" ]; then
+    echo "# session-id"
+    echo ""
+    echo "$sid"
+    echo ""
+fi

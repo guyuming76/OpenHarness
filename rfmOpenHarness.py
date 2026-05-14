@@ -182,7 +182,32 @@ class RFMOpenHarness:
         if params is None:
             return  # --help / --version already printed by Click
 
-        cur_path = os.environ.get("PWD") or os.environ.get("HOME") or "/"
+        # Priority: --cwd flag (set from selected file context) > rfm PWD
+        cur_path = params.get("cwd") or os.environ.get("PWD") or os.environ.get("HOME") or "/"
+
+        # Handle --resume (session continuation from file context menu)
+        restore_messages = None
+        restore_tool_metadata = None
+        resume = params.get("resume")
+        continue_session = params.get("continue_session")
+        if continue_session or resume is not None:
+            from openharness.services.session_storage import (
+                load_session_by_id,
+                load_session_snapshot,
+            )
+            if continue_session:
+                session_data = load_session_snapshot(cur_path)
+            elif resume == "" or resume is None:
+                # --resume with no value: show picker (not applicable for rfm context menu)
+                session_data = None
+            else:
+                session_data = load_session_by_id(cur_path, resume)
+            if session_data:
+                cur_path = session_data.get("cwd") or cur_path
+                restore_messages = session_data.get("messages")
+                restore_tool_metadata = session_data.get("tool_metadata")
+                if not params.get("model"):
+                    params["model"] = session_data.get("model")
 
         self.init(
             cur_path=cur_path,
@@ -195,6 +220,8 @@ class RFMOpenHarness:
             effort=params.get("effort"),
             max_turns=params.get("max_turns") or 0,
             debug=params.get("debug", False),
+            restore_messages=restore_messages,
+            restore_tool_metadata=restore_tool_metadata,
         )
 
         self.set_rfm_state(cur_path, [])
@@ -218,6 +245,8 @@ class RFMOpenHarness:
         effort: str | None = None,
         max_turns: int = 0,
         debug: bool = False,
+        restore_messages: list[dict] | None = None,
+        restore_tool_metadata: dict[str, object] | None = None,
     ) -> bool:
         """Initialise OpenHarness runtime.  Returns True on success."""
         if self._loop is not None:
@@ -236,7 +265,11 @@ class RFMOpenHarness:
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
         try:
-            self._loop.run_until_complete(self._async_init(cur_path))
+            self._loop.run_until_complete(self._async_init(
+                cur_path,
+                restore_messages=restore_messages,
+                restore_tool_metadata=restore_tool_metadata,
+            ))
         except Exception:
             import traceback
             traceback.print_exc(file=sys.stderr)
@@ -281,7 +314,9 @@ class RFMOpenHarness:
 
     # ── async internals ──────────────────────────────────────────────
 
-    async def _async_init(self, cur_path: str) -> None:
+    async def _async_init(self, cur_path: str,
+                          restore_messages: list[dict] | None = None,
+                          restore_tool_metadata: dict[str, object] | None = None) -> None:
         from openharness.ui.runtime import build_runtime, start_runtime
         from rich.console import Console
         console = Console(force_terminal=True)
@@ -316,6 +351,8 @@ class RFMOpenHarness:
             permission_prompt=_rfm_permission_prompt,
             ask_user_prompt=_rfm_ask_user,
             permission_mode=self._permission_mode or "default",
+            restore_messages=restore_messages,
+            restore_tool_metadata=restore_tool_metadata,
         )
         await start_runtime(self._bundle)
 
