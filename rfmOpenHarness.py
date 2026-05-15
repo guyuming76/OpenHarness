@@ -3,18 +3,24 @@
 rfm OpenHarness Agent — runs OpenHarness in-process inside rfm via embedded Python.
 
 Architecture:
-    rfm (C/GTK)  --[oh builtin cmd]-->  OpenHarness.rfm_addon.c
-                                              │
-                                              │  PyGILState_Ensure()
-                                              │  rfmOpenHarness.run(args_list)
-                                              ▼
-                                         rfmOpenHarness (sync facade)
-                                              │
-                                              │  _parse_oh_args()  ← mirrors full OH CLI
-                                              │  init() / ask()
-                                              ▼
-                                         OpenHarness Runtime
-                                         (build_runtime / handle_line)
+    rfm readline thread  ──reedline_readline("oh>")──►  user input
+         │
+         │  "oh> fix the bug"  (reedline handles multi-line paste)
+         ▼
+    parse_and_exec_command_in_gtk_thread  (GTK thread)
+         │
+         │  check_cmd_interpretor → OH cmdInterpretor
+         │  cmdTransformer==NULL → direct callback (no subprocess)
+         ▼
+    oh_process_prompt(customCallBackFunc)
+         │  PyGILState_Ensure()
+         │  process_prompt(prompt, cwd, session_id)
+         ▼
+    rfmOpenHarness.process_prompt()            ← one turn
+         │  init() / handle_line() / save_snapshot
+         │  permission prompts y/N via input() (brief GTK block, OK)
+         ▼
+    PyGILState_Release()
 
 This file is loaded by the OpenHarness.rfm_addon.c global addon.
 It lives alongside the addon .c file (addon_dir).
@@ -170,24 +176,78 @@ class RFMOpenHarness:
         self._rfm_cur_path: str = "/"
         self._rfm_selected_files: list[str] = []
 
-    # ── high-level entry point (called from C) ─────────────────────
+    # ── main entry point (called from C via oh_process_prompt) ─────
 
-    def run(self, args: list[str]) -> None:
-        """Parse OH CLI args and execute.  Called from cmdOpenHarness in C.
+    def process_prompt(
+        self,
+        prompt: str,
+        cwd: str | None = None,
+        session_id: str | None = None,
+    ) -> bool:
+        """Process one turn of dialogue.  Called from C's oh_process_prompt.
 
-        Reuses OH's own typer/Click argument parser — no duplicated arg
-        definitions.  New OH CLI flags are automatically recognised.
-        Session loading is delegated to session_storage.resolve_session_params
-        so there is a single source of truth shared with the CLI.
+        Returns True to continue OH, False to quit back to rfm bash prompt.
+
+        All input is delegated to OH's own handle_line, which routes:
+          - /help, /exit, /clear, /memory, ... → OH command system
+          - anything else                        → LLM message submission
         """
-        params = _parse_oh_args(args)
+        from rich.console import Console
+        console = Console(force_terminal=True)
+
+        prompt = (prompt or "").strip()
+
+        # Empty prompt: just init / continue (CLI mode)
+        if not prompt:
+            cli_args = []
+            if cwd:
+                cli_args.extend(["--cwd", cwd])
+            if session_id:
+                cli_args.extend(["--resume", session_id])
+            self._ensure_init_from_cli(cli_args)
+            return True
+
+        # CLI flags: init from args, no LLM message
+        if prompt.startswith("-"):
+            import shlex
+            try:
+                cli_args = shlex.split(prompt)
+            except ValueError:
+                cli_args = prompt.split()
+            if cwd:
+                cli_args.extend(["--cwd", cwd])
+            if session_id:
+                cli_args.extend(["--resume", session_id])
+            self._ensure_init_from_cli(cli_args)
+            return True
+
+        # Everything else: delegate to handle_line (OH commands + messages)
+        if self._bundle is None:
+            cli_args = []
+            if cwd:
+                cli_args.extend(["--cwd", cwd])
+            if session_id:
+                cli_args.extend(["--resume", session_id])
+            self._ensure_init_from_cli(cli_args)
+
+        should_continue = self._loop.run_until_complete(self._async_ask(prompt))
+        if not should_continue:
+            # /exit command: clean shutdown
+            self.shutdown()
+        return should_continue
+
+    def _ensure_init_from_cli(self, args: list[str]) -> None:
+        """Initialise OH runtime from CLI-style args, if not already up."""
+        if self._bundle is not None:
+            return  # already initialised
+
+        params = _parse_oh_args(["oh"] + args)
         if params is None:
-            return  # --help / --version already printed by Click
+            return
 
-        # Priority: --cwd flag (set from selected file context) > rfm PWD
-        cur_path = params.get("cwd") or os.environ.get("PWD") or os.environ.get("HOME") or "/"
+        cur_path = (params.get("cwd") or os.environ.get("PWD")
+                    or os.environ.get("HOME") or "/")
 
-        # Delegate session resolution to OH's shared helper
         from openharness.services.session_storage import resolve_session_params
 
         resolved = resolve_session_params(
@@ -221,11 +281,6 @@ class RFMOpenHarness:
         )
 
         self.set_rfm_state(cur_path, [])
-
-        if params.get("print_mode") is not None:
-            self.ask(params["print_mode"].strip(), continuous=False)
-        else:
-            self.ask("", continuous=True)
 
     # ── public API ─────────────────────────────────────────────────
 
@@ -286,14 +341,6 @@ class RFMOpenHarness:
             update_rfm_state(cur_path, self._rfm_selected_files)
         except ImportError:
             pass
-
-    def ask(self, prompt: str, continuous: bool = False) -> str:
-        if self._loop is None or self._bundle is None:
-            return "Error: OpenHarness not initialised. Call init() first."
-        if continuous:
-            return self._loop.run_until_complete(self._async_repl(prompt))
-        else:
-            return self._loop.run_until_complete(self._async_ask(prompt))
 
     def shutdown(self) -> None:
         if self._loop is None or self._bundle is None:
@@ -371,7 +418,10 @@ class RFMOpenHarness:
             f"[dim](model={self._bundle.engine.model})[/dim]"
         )
 
-    async def _async_ask(self, prompt: str) -> str:
+    async def _async_ask(self, prompt: str) -> bool:
+        """Process a single prompt through the OH engine (one turn).
+
+        Returns True to continue, False to exit (e.g. /exit command)."""
         from openharness.ui.runtime import handle_line
         from openharness.engine.query import MaxTurnsExceeded
         from rich.console import Console
@@ -395,7 +445,7 @@ class RFMOpenHarness:
             pass
 
         try:
-            await handle_line(
+            return await handle_line(
                 self._bundle, prompt,
                 print_system=_print_system,
                 render_event=self._renderer,
@@ -403,59 +453,7 @@ class RFMOpenHarness:
             )
         except MaxTurnsExceeded:
             console.print("[yellow]\u23f1  Max turns exceeded.[/yellow]")
-
-        return self._renderer.collected_text
-
-    async def _async_repl(self, initial_prompt: str = "") -> str:
-        from openharness.ui.runtime import handle_line
-        from openharness.engine.query import MaxTurnsExceeded
-        from rich.console import Console
-        console = Console(force_terminal=True)
-
-        console.print()
-        console.print("[bold]OpenHarness continuous mode[/bold]")
-        console.print(
-            "[dim]Type /quit or /exit to return to rfm; "
-            "/help for available commands[/dim]"
-        )
-        console.print()
-
-        prompt = initial_prompt.strip()
-        collected = ""
-
-        async def _print_system(msg: str) -> None:
-            console.print(f"[yellow]{msg}[/yellow]")
-
-        async def _clear() -> None:
-            pass
-
-        while True:
-            if prompt:
-                self._renderer.reset()
-                try:
-                    await handle_line(
-                        self._bundle, prompt,
-                        print_system=_print_system,
-                        render_event=self._renderer,
-                        clear_output=_clear,
-                    )
-                except MaxTurnsExceeded:
-                    console.print("[yellow]\u23f1  Max turns exceeded.[/yellow]")
-                collected += self._renderer.collected_text
-
-            try:
-                next_input = input("oh> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                console.print("[dim]Returning to rfm[/dim]")
-                break
-
-            if next_input in ("/quit", "/exit", "/q"):
-                console.print("[dim]Returning to rfm[/dim]")
-                break
-
-            prompt = next_input if next_input else ""
-
-        return collected
+            return True
 
     async def _async_shutdown(self) -> None:
         from openharness.ui.runtime import close_runtime
