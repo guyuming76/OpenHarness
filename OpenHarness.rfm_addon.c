@@ -224,6 +224,15 @@ stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor
         load_history_for_prompt();
         g_free(*cmd_prompt);
         *cmd_prompt = strdup("oh");
+        /* Eager init: call oh_process_prompt with empty input so
+         * "OpenHarness ready (model=…)" prints immediately instea
+         * of waiting for the first command at the oh> prompt. */
+        {
+                RFM_ChildAttribs init_attrs = {0};
+                init_attrs.readlineResultString = g_string_new("");
+                oh_process_prompt(&init_attrs);
+                g_string_free(init_attrs.readlineResultString, TRUE);
+        }
         return &(addon_stdin_cmd_interpretors[0]);
     }
 
