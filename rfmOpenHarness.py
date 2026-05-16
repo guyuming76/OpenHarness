@@ -253,7 +253,7 @@ class RFMOpenHarness:
         if self._bundle is not None:
             return  # already initialised
 
-        params = _parse_oh_args(["oh"] + args)
+        params = _parse_oh_args(args)
         if params is None:
             return
 

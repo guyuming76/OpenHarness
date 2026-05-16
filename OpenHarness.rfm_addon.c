@@ -41,6 +41,10 @@ const enum RFM_ADDON_TYPE addon_type = Global;
 static PyObject *py_oh_module = NULL;
 static PyObject *py_oh_instance = NULL;
 
+/* ── Context carried across OH builtin → cmdInterpretor switch ─────── */
+static gchar *oh_cwd = NULL;
+static gchar *oh_session_id = NULL;
+
 /* ── Ensure Python OH module & instance are ready ──────────────────── */
 static gboolean oh_ensure_python(void) {
     if (!Py_IsInitialized()) {
@@ -123,7 +127,8 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (childAttribs && childAttribs->readlineResultString)
         prompt = childAttribs->readlineResultString->str;
 
-    /* Extract cwd / session-id from childAttribs->env */
+    /* Extract cwd / session-id from childAttribs->env (priority),
+     * then fall back to static globals set by builtin "oh" command. */
     const char *cwd = NULL;
     const char *session_id = NULL;
     if (childAttribs && childAttribs->env) {
@@ -134,6 +139,10 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
                 session_id = *envp + 11;
         }
     }
+    if (!cwd && oh_cwd)
+        cwd = oh_cwd;
+    if (!session_id && oh_session_id)
+        session_id = oh_session_id;
 
     PyGILState_STATE gstate = PyGILState_Ensure();
 
@@ -174,6 +183,8 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         //ResumeReadInput();
     } else {
         /* /quit: switch back to default bash cmdInterpretor */
+        g_free(oh_cwd);        oh_cwd = NULL;
+        g_free(oh_session_id); oh_session_id = NULL;
         save_current_history();
         snprintf(rfm_historyFile_ParentDirectory, sizeof(rfm_historyFile_ParentDirectory),
                  getenv("HOME"));
@@ -198,12 +209,87 @@ const stdin_cmd_interpretor addon_stdin_cmd_interpretors[] = {
     {"OpenHarness",  "oh>",         "oh",   NULL,           ".rfm_history_oh", oh_process_prompt},
 };
 
+/* ── builtin command "oh": wrapper that switches to cmdInterpretor ─────
+ *
+ * Parses CLI args (--cwd, --resume, etc.) and switches to the OH
+ * persistent-dialogue cmdInterpretor.  Does NOT call rfmOpenHarness.run()
+ * directly — instead uses oh_process_prompt for eager init, after which
+ * every subsequent prompt stays in OH mode.
+ *
+ * Click argument parsing is retained: oh_process_prompt forwards parsed
+ * args (via _ensure_init_from_cli) to OH's native _parse_oh_args() which
+ * reuses the full OH CLI argument definitions. */
+static void cmdOpenHarness(wordexp_t *parsed_msg,
+                           GString  *readline_result_string_after_file_name_substitution,
+                           RFM_ChildAttribs *childAttribs) {
+    (void)readline_result_string_after_file_name_substitution;
+
+    /* ── Parse --cwd / --resume from wordexp-parsed args ─────────── */
+    g_free(oh_cwd);
+    g_free(oh_session_id);
+    oh_cwd = NULL;
+    oh_session_id = NULL;
+
+    /* Build a g_strv of remaining (non-flag) args to pass as prompt.
+     * e.g. "oh -c" → prompt "-c"; "oh --cwd /p --resume s" → prompt "" */
+    GPtrArray *prompt_args = g_ptr_array_new();
+
+    for (size_t i = 1; i < parsed_msg->we_wordc; i++) {
+        if (g_strcmp0(parsed_msg->we_wordv[i], "--cwd") == 0 && i + 1 < parsed_msg->we_wordc) {
+            oh_cwd = g_strdup(parsed_msg->we_wordv[i + 1]);
+            i++;
+        } else if (g_strcmp0(parsed_msg->we_wordv[i], "--resume") == 0 && i + 1 < parsed_msg->we_wordc) {
+            oh_session_id = g_strdup(parsed_msg->we_wordv[i + 1]);
+            i++;
+        } else {
+            g_ptr_array_add(prompt_args, parsed_msg->we_wordv[i]);
+        }
+    }
+
+    /* ── Fallback: check childAttribs->env (as set by rfm file menu) ─ */
+    if (childAttribs && childAttribs->env) {
+        for (gchar **envp = childAttribs->env; *envp != NULL; envp++) {
+            if (!oh_cwd && g_str_has_prefix(*envp, "cwd="))
+                oh_cwd = g_strdup(*envp + 4);
+            else if (!oh_session_id && g_str_has_prefix(*envp, "session-id="))
+                oh_session_id = g_strdup(*envp + 11);
+        }
+    }
+
+    /* ── Switch to OH cmdInterpretor ──────────────────────────────── */
+    save_current_history();
+    snprintf(rfm_historyFile_ParentDirectory, sizeof(rfm_historyFile_ParentDirectory),
+             addon_resource.addon_dir);
+    load_history_for_prompt();
+    if (Addon_Prompt) { g_free(Addon_Prompt); Addon_Prompt = NULL; }
+    Addon_Prompt = g_strdup("oh");
+    current_stdin_cmd_interpretor_pointer = &(addon_stdin_cmd_interpretors[0]);
+
+    /* ── Init: call oh_process_prompt with remaining args as prompt.
+     *    Python's process_prompt detects "-c" → continue_session,
+     *    empty prompt → eager init (prints "OpenHarness ready …"). ── */
+    {
+        RFM_ChildAttribs init_attrs = {0};
+        if (prompt_args->len > 0) {
+            gchar *prompt_str = g_strjoinv(" ", (gchar **)prompt_args->pdata);
+            init_attrs.readlineResultString = g_string_new(prompt_str);
+            g_free(prompt_str);
+        } else {
+            init_attrs.readlineResultString = g_string_new("");
+        }
+        oh_process_prompt(&init_attrs);
+        g_string_free(init_attrs.readlineResultString, TRUE);
+    }
+    g_ptr_array_free(prompt_args, TRUE);
+}
+
 /* ── check_cmd_interpretor_switch_or_effective_cmd_interpretor ─────────
  *
  * 1. Exact "oh>"        → switch to OpenHarness cmdInterpretor
- * 2. Prefix "oh> text"  → use OH for this command, strip prefix
- * 3. "oh" / "oh args"   → backward compat for toolbar buttons / file menu
- *    that previously used builtin "oh" command
+ * 2. Prefix "oh> text"  → use OH for this one command, strip prefix
+ *
+ * "oh" / "oh args" are no longer handled here — they are caught by the
+ * builtin command "oh" (cmdOpenHarness) which does a persistent switch.
  */
 stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor(
     gchar** readlineResult,
@@ -247,33 +333,12 @@ stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor
         return NULL;
     }
 
-    /* Backward compat: "oh" or "oh args" (from toolbar buttons / file menu).
-     * The old builtin "oh" command received word-expanded args.
-     * We pass everything after "oh" as the prompt; Python handles parsing. */
-    if (g_strcmp0(*readlineResult, "oh") == 0) {
-        *effective_cmd_interpretor_pointer = &(addon_stdin_cmd_interpretors[0]);
-        setenv("OH_PROMPT", "", 1);
-        *addon_dir = g_strdup(addon_resource.addon_dir);
-        g_free(*cmd_prompt);
-        *cmd_prompt = strdup("oh");
-        return NULL;
-    }
-    if (g_str_has_prefix(*readlineResult, "oh ")) {
-        memmove(*readlineResult, *readlineResult + 3, len - 3 + 1);
-        *effective_cmd_interpretor_pointer = &(addon_stdin_cmd_interpretors[0]);
-        setenv("OH_PROMPT", *readlineResult, 1);
-        *addon_dir = g_strdup(addon_resource.addon_dir);
-        g_free(*cmd_prompt);
-        *cmd_prompt = strdup("oh");
-        return NULL;
-    }
-
     return NULL;
 }
 
 /* ── Toolbar & file menu definitions ────────────────────────────────── */
 
-const char* oh_toolbar_continue[] = { NULL, "oh> -c", NULL };
+const char* oh_toolbar_continue[] = { NULL, "oh -c", NULL };
 const char* oh_session_list[] = {
     NULL,
     "locate .openharness/data/sessions/|grep \"\\.json\"|xargs ls -lt --time-style=full-iso | awk -v OFS=\"$RFM_SearchResultColumnSeperator\" '{print $9,$6}'"RFM_SearchResultTypeNamePrefix"multitype",
@@ -282,13 +347,13 @@ const char* oh_session_list[] = {
 
 RFM_ToolButton tool_buttons_local[] = {
     /* name            icon  func   RunCmd               SRV   DV   Accel  tooltip              showCondition */
-    { OH_NAME,         NULL, NULL,  oh_toolbar_continue, TRUE, TRUE, 0,    OH_BUTTON_TOOLTIP,    NULL },
+    { "oh -c",         NULL, NULL,  oh_toolbar_continue, TRUE, TRUE, 0,    OH_BUTTON_TOOLTIP,    NULL },
     { OH_SESSION_LIST, NULL, NULL,  oh_session_list,     TRUE, TRUE, 0,    NULL,                 NULL },
 };
 
 const char* oh_show_session_detail[]   = { NULL, "./rfmOHshowSession.sh ", NULL };
 const char* oh_resume_session_newTerm[] = { NULL, "$(./rfmOHGetSessionResumeCmdFromSessionJsonFullPath.sh %s) & ", NULL };
-const char* oh_resume_session[]         = { NULL, "oh>", NULL };
+const char* oh_resume_session[]         = { NULL, "oh", NULL };
 
 #define OH_SESSION_FILENAME_RULE "*/.openharness/data/sessions/*.json"
 static RFM_MenuItem filemenu_local[] = {
@@ -309,6 +374,10 @@ static const char* oh_session_detail_to_json[] = {
 RFM_SearchResultType searchresultTypes[] = {
     /* name                      ProcessingFunc                           showcol  seperator  cmdTemplate                 desc */
     { OH_SESSION_FILENAME_RULE,  ProcessJsonInCmdOutputFromSearchResult,  NULL,    NULL,      oh_session_detail_to_json,   "" },
+};
+
+RFM_builtinCMD builtinCMD_local[] = {
+    {"oh", cmdOpenHarness, OH_NAME},
 };
 
 /* ── rfm_local_enter / rfm_local_leave ──────────────────────────────── */
@@ -336,7 +405,9 @@ void rfm_local_enter(char *Addon_dir) {
     addon_resource.check_cmd_interpretor_switch_or_effective_cmd_interpretor =
         check_cmd_interpretor_switch_or_effective_cmd_interpretor;
 
-    /* Note: no builtinCMD — OH uses the cmdInterpretor mechanism exclusively. */
+    /* Register builtin "oh" command (wraps cmdInterpretor switch) */
+    addon_resource.builtinCMD_definitions_local = builtinCMD_local;
+    addon_resource.builtinCMD_definitions_local_array_size = G_N_ELEMENTS(builtinCMD_local);
 }
 
 void rfm_local_leave() {
