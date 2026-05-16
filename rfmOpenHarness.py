@@ -363,6 +363,16 @@ class RFMOpenHarness:
             import traceback
             traceback.print_exc(file=sys.stderr)
         finally:
+            # Cancel all pending tasks (e.g. SSE decoder streams) before
+            # closing the loop to avoid "Task was destroyed but it is pending!"
+            # and "coroutine method 'aclose' was never awaited" warnings.
+            pending = asyncio.all_tasks(self._loop)
+            if pending:
+                for task in pending:
+                    task.cancel()
+                self._loop.run_until_complete(
+                    asyncio.gather(*pending, return_exceptions=True)
+                )
             self._loop.close()
             self._loop = None
             self._bundle = None
