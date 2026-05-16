@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <signal.h>
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <rfm_addon.h>
@@ -89,8 +90,29 @@ extern stdin_cmd_interpretor *current_stdin_cmd_interpretor_pointer;
 extern gchar *Addon_Prompt;
 
 /* ── customCallBackFunc: process one OH prompt (persistent dialogue) ── */
+
+/* SIGINT handler that sets Python's interrupt flag.  This causes
+ * KeyboardInterrupt to be raised in Python code at the next interpreter
+ * check, allowing asyncio to cancel the current operation gracefully
+ * instead of killing the entire rfm process. */
+static void oh_sigint_handler(int sig) {
+    (void)sig;
+    if (Py_IsInitialized())
+        PyErr_SetInterrupt();
+}
+
 static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (!oh_ensure_python()) return;
+
+    /* rfm sets SIGINT to SIG_IGN so Ctrl+C in readline won't kill rfm.
+     * However, during OH operations (Python LLM calls), we need Ctrl+C
+     * to be deliverable so the user can cancel long-running operations.
+     * Install a handler that sets Python's interrupt flag — this causes
+     * KeyboardInterrupt in the running async task without killing rfm. */
+    struct sigaction sa_old;
+    struct sigaction sa_intr = { .sa_handler = oh_sigint_handler, .sa_flags = 0 };
+    sigemptyset(&sa_intr.sa_mask);
+    sigaction(SIGINT, &sa_intr, &sa_old);
 
     /* Read prompt from childAttribs->readlineResultString, NOT from
      * getenv("OH_PROMPT").  The env var is only set on prefix match
@@ -119,6 +141,7 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (pProcess == NULL) {
         PyErr_Print(); PyErr_Clear();
         PyGILState_Release(gstate);
+        sigaction(SIGINT, &sa_old, NULL);
         return;
     }
 
@@ -159,6 +182,10 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         current_stdin_cmd_interpretor_pointer = &stdin_cmd_interpretors[0];
         //ResumeReadInput();
     }
+
+    /* Restore rfm's SIG_IGN handler, re-blocking Ctrl+C for the readline
+     * prompt (where it would otherwise kill the entire rfm process). */
+    sigaction(SIGINT, &sa_old, NULL);
 }
 
 /* ── cmdInterpretor definitions ──────────────────────────────────────── */

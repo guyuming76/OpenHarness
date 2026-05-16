@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 from typing import Any
 
@@ -230,7 +231,18 @@ class RFMOpenHarness:
                 cli_args.extend(["--resume", session_id])
             self._ensure_init_from_cli(cli_args)
 
-        should_continue = self._loop.run_until_complete(self._async_ask(prompt))
+        # Install Python's SIGINT handler so asyncio can cancel on Ctrl+C.
+        # (rfm blocks SIGINT globally; the C addon unblocks it before
+        # calling us.  Python's default_int_handler writes to asyncio's
+        # wakeup fd, which is required for the event loop to actually
+        # wake up and raise KeyboardInterrupt.)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+        try:
+            should_continue = self._loop.run_until_complete(self._async_ask(prompt))
+        except KeyboardInterrupt:
+            console.print("\n[dim]Interrupted (Ctrl+C)[/dim]")
+            should_continue = True  # stay in OH mode
         if not should_continue:
             # /exit command: clean shutdown
             self.shutdown()
