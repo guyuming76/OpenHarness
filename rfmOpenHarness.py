@@ -67,6 +67,18 @@ if _OH_VENV and os.path.isdir(_OH_VENV):
         os.environ["PATH"] = _venv_bin + os.pathsep + os.environ.get("PATH", "")
 
 
+# ── debug helper ────────────────────────────────────────────────────
+_DEBUG_LOG = "/tmp/rfm_oh_debug.txt"
+
+def _debug_log(msg: str) -> None:
+    import datetime
+    try:
+        with open(_DEBUG_LOG, "a") as f:
+            f.write(f"[{datetime.datetime.now().isoformat()}] {msg}\n")
+    except Exception:
+        pass
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  Arg parser — reuses OH's own Click parser (no duplication)
 # ═══════════════════════════════════════════════════════════════════════
@@ -205,6 +217,7 @@ class RFMOpenHarness:
                 cli_args.extend(["--cwd", cwd])
             if session_id:
                 cli_args.extend(["--resume", session_id])
+            _debug_log(f"empty prompt, cwd={cwd!r} session_id={session_id!r} cli_args={cli_args!r}")
             self._ensure_init_from_cli(cli_args)
             return True
 
@@ -245,20 +258,43 @@ class RFMOpenHarness:
             should_continue = True  # stay in OH mode
         if not should_continue:
             # /exit command: clean shutdown
+            _debug_log(f"calling shutdown()")
             self.shutdown()
+            _debug_log(f"shutdown() done, _bundle={self._bundle!r} _loop={self._loop!r}")
         return should_continue
 
     def _ensure_init_from_cli(self, args: list[str]) -> None:
         """Initialise OH runtime from CLI-style args, if not already up."""
         if self._bundle is not None:
+            _debug_log(f"bundle already set, returning early")
             return  # already initialised
 
         params = _parse_oh_args(args)
         if params is None:
+            _debug_log(f"_parse_oh_args returned None")
             return
 
-        cur_path = (params.get("cwd") or os.environ.get("PWD")
+        # Click --cwd has a default (str(Path.cwd())) evaluated at import
+        # time, so params.get("cwd") is always truthy even when --cwd was
+        # not explicitly passed.  Only honor it when it appears in args.
+        cwd_from_args = None
+        if "--cwd" in args:
+            try:
+                idx = args.index("--cwd")
+                if idx + 1 < len(args):
+                    cwd_from_args = args[idx + 1]
+            except ValueError:
+                pass
+        pwd_env = os.environ.get("PWD")
+        real_cwd = os.getcwd()
+        click_default = params.get("cwd")
+        _debug_log(f"args={args!r} cwd_from_args={cwd_from_args!r} PWD={pwd_env!r} getcwd()={real_cwd!r} click_default_cwd={click_default!r}")
+        # PWD env var may be stale (not updated by rfm's cd builtin),
+        # but rfm does chdir() in set_rfm_curPath_internal, so os.getcwd()
+        # always reflects the real current directory.
+        cur_path = (cwd_from_args or real_cwd
                     or os.environ.get("HOME") or "/")
+        _debug_log(f"resolved cur_path={cur_path!r}")
 
         from openharness.services.session_storage import resolve_session_params
 
