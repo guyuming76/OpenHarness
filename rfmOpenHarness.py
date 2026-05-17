@@ -218,7 +218,9 @@ class RFMOpenHarness:
             if session_id:
                 cli_args.extend(["--resume", session_id])
             _debug_log(f"empty prompt, cwd={cwd!r} session_id={session_id!r} cli_args={cli_args!r}")
-            self._ensure_init_from_cli(cli_args)
+            restore_messages = self._ensure_init_from_cli(cli_args)
+            if restore_messages and self._loop is not None:
+                self._loop.run_until_complete(self._async_replay_messages(restore_messages))
             return True
 
         # CLI flags: init from args, no LLM message
@@ -263,16 +265,18 @@ class RFMOpenHarness:
             _debug_log(f"shutdown() done, _bundle={self._bundle!r} _loop={self._loop!r}")
         return should_continue
 
-    def _ensure_init_from_cli(self, args: list[str]) -> None:
-        """Initialise OH runtime from CLI-style args, if not already up."""
+    def _ensure_init_from_cli(self, args: list[str]) -> list | None:
+        """Initialise OH runtime from CLI-style args, if not already up.
+        
+        Returns the restored messages list if --resume was used, else None."""
         if self._bundle is not None:
             _debug_log(f"bundle already set, returning early")
-            return  # already initialised
+            return None  # already initialised
 
         params = _parse_oh_args(args)
         if params is None:
             _debug_log(f"_parse_oh_args returned None")
-            return
+            return None
 
         # Click --cwd has a default (str(Path.cwd())) evaluated at import
         # time, so params.get("cwd") is always truthy even when --cwd was
@@ -329,6 +333,8 @@ class RFMOpenHarness:
         )
 
         self.set_rfm_state(cur_path, [])
+
+        return restore_messages
 
     # ── public API ─────────────────────────────────────────────────
 
@@ -389,6 +395,23 @@ class RFMOpenHarness:
             update_rfm_state(cur_path, self._rfm_selected_files)
         except ImportError:
             pass
+
+    async def _async_replay_messages(self, messages: list[dict]) -> None:
+        """Replay restored conversation messages to the terminal."""
+        from rich.console import Console
+        from openharness.engine.stream_events import AssistantTextDelta, AssistantTurnComplete
+        from openharness.api.usage import UsageSnapshot
+        from openharness.engine.messages import ConversationMessage
+
+        console = Console(force_terminal=True)
+        console.print("[yellow]Session restored:[/yellow]")
+        for msg_dict in messages:
+            msg = ConversationMessage.model_validate(msg_dict)
+            if msg.role == "user":
+                console.print(f"[yellow]> {msg.text}[/yellow]")
+            elif msg.role == "assistant" and msg.text.strip():
+                await self._renderer(AssistantTextDelta(text=msg.text))
+                await self._renderer(AssistantTurnComplete(message=msg, usage=UsageSnapshot()))
 
     def shutdown(self) -> None:
         if self._loop is None or self._bundle is None:
