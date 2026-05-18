@@ -17,9 +17,23 @@ def _fmt_time(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
+def _get_cwd(memory_path: Path) -> str:
+    """Derive project cwd from memory path via matching sessions dir."""
+    project_dir = memory_path.parent.name
+    data_dir = memory_path.parent.parent.parent
+    latest = data_dir / "sessions" / project_dir / "latest.json"
+    if latest.exists():
+        try:
+            return json.loads(latest.read_text(encoding="utf-8")).get("cwd", "")
+        except (json.JSONDecodeError, OSError):
+            pass
+    return ""
+
+
 def main() -> None:
     path = Path(sys.argv[1])
     basename = path.name
+    cwd = _get_cwd(path)
 
     if basename == "MEMORY.md":
         text = path.read_text(encoding="utf-8")
@@ -32,6 +46,7 @@ def main() -> None:
         print(json.dumps({
             "User": f"[Memory] {title} {n} entries",
             "time": _fmt_time(path.stat().st_mtime),
+            "cwd": cwd,
         }))
         return
 
@@ -42,6 +57,7 @@ def main() -> None:
     print(json.dumps({
         "User": f"[Memory] {title} :: {desc}",
         "time": _fmt_time(header.modified_at),
+        "cwd": cwd,
     }))
 
 
