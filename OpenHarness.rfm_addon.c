@@ -383,7 +383,7 @@ static const char* oh_session_detail_to_json[] = {
 
 static const char* oh_memory_to_json[] = {
     NULL,
-    "./rfmOHmemory2json.sh %s ",
+    "python3 ./rfmOHmemory2json.py %s ",
     NULL
 };
 
