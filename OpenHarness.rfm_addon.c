@@ -348,7 +348,7 @@ const char* oh_session_list[] = {
 };
 const char* oh_project_session_list[] = {
     NULL,
-    "DIR=\"$HOME/.openharness/data/sessions/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; MEMDIR=\"$HOME/.openharness/data/memory/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; ls -1t \"$MEMDIR\"/*.md 2>/dev/null; { ls -1t \"$DIR\"/session-*.json 2>/dev/null; }"RFM_SearchResultTypeNamePrefix"multitype",
+    "DIR=\"$HOME/.openharness/data/sessions/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; MEMDIR=\"$HOME/.openharness/data/memory/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; ls -1t \"$MEMDIR\"/*.md || true; { ls -1t \"$DIR\"/session-*.json || true; }"RFM_SearchResultTypeNamePrefix"multitype",
     NULL
 };
 
