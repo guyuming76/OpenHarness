@@ -203,14 +203,25 @@ class RFMOpenHarness:
 
         Returns True to continue OH, False to quit back to rfm bash prompt.
 
-        All input is delegated to OH's own handle_line, which routes:
-          - /help, /exit, /clear, /memory, ... → OH command system
-          - anything else                        → LLM message submission
+        rfm context (cwd, selected files) is read from environment variables
+        set by rfm's combine_command_with_selected_files_and_setenv() before
+        each prompt dispatch.
         """
         from rich.console import Console
         console = Console(force_terminal=True)
 
         prompt = (prompt or "").strip()
+
+        # Read selected files from env var set by rfm.c
+        # (combine_command_with_selected_files_and_setenv → setenv)
+        selected_files_env = os.environ.get("RFM_SELECTED_FILES", "")
+        self._pending_selected_files = (
+            [f for f in selected_files_env.split("\n") if f]
+            if selected_files_env else []
+        )
+        _debug_log(
+            f"process_prompt: prompt={prompt!r} RFM_SELECTED_FILES={selected_files_env!r}"
+        )
 
         # Empty prompt: just init / continue (CLI mode)
         if not prompt:
@@ -247,6 +258,13 @@ class RFMOpenHarness:
             if session_id:
                 cli_args.extend(["--resume", session_id])
             self._ensure_init_from_cli(cli_args)
+
+        # Sync rfm state before each turn (selected files may have changed)
+        if self._bundle is not None:
+            self.set_rfm_state(
+                self._rfm_cur_path,
+                getattr(self, "_pending_selected_files", []) or [],
+            )
 
         # Install Python's SIGINT handler so asyncio can cancel on Ctrl+C.
         # (rfm blocks SIGINT globally; the C addon unblocks it before
@@ -334,7 +352,8 @@ class RFMOpenHarness:
             restore_tool_metadata=restore_tool_metadata,
         )
 
-        self.set_rfm_state(cur_path, [])
+        self.set_rfm_state(cur_path,
+            getattr(self, "_pending_selected_files", []) or [])
 
         return restore_messages
 

@@ -146,6 +146,30 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (!session_id && oh_session_id)
         session_id = oh_session_id;
 
+    /* ── Diagnostic: log rfm context seen by OH ──────────────────────── */
+    {
+        const char *rfm_sel = childAttribs ? getenv("RFM_SELECTED_FILES") : NULL;
+        GList *fl = childAttribs ? childAttribs->fullpath_list_as_RunCmd_parameters : NULL;
+        int n_sel = 0;
+        if (rfm_sel && rfm_sel[0]) {
+            const char *p = rfm_sel;
+            n_sel = 1;
+            while (*p) { if (*p == '\n') n_sel++; p++; }
+        }
+        g_debug("OH context: prompt=%s cwd=%s session=%s RFM_SELECTED_FILES=%d files",
+                prompt, cwd ? cwd : "-", session_id ? session_id : "-", n_sel);
+        if (rfm_sel && rfm_sel[0])
+            g_debug("  RFM_SELECTED_FILES=%s", rfm_sel);
+        if (fl && g_list_first(fl))
+            g_debug("  fullpath_list_as_RunCmd_parameters present");
+        else
+            g_debug("  fullpath_list_as_RunCmd_parameters NULL");
+    }
+
+    /* Selected files: rfm's combine_command_with_selected_files_and_setenv
+     * already placed them in RFM_SELECTED_FILES env var (newline-separated).
+     * Python reads them via os.environ in process_prompt(). */
+
     PyGILState_STATE gstate = PyGILState_Ensure();
 
     PyObject *pProcess = PyObject_GetAttrString(py_oh_instance, "process_prompt");
