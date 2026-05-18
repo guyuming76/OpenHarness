@@ -2,6 +2,8 @@
 
 python3 -c "
 import json
+from datetime import datetime
+
 d = json.load(open('$1'))
 for m in d['messages']:
     for c in m['content']:
@@ -9,4 +11,14 @@ for m in d['messages']:
             print(f'[{m[\"role\"]}] {c[\"text\"]}')
 print(f'[cwd] {d.get(\"cwd\", \"\")}')
 print(f'[session_id] {d.get(\"session_id\", \"\")}')
+
+# time with hours:minutes
+ts = d.get('created_at', 0)
+if ts:
+    time_str = datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M')
+    print(f'[time] {time_str}')
+
+# message count
+mc = d.get('message_count', len(d.get('messages', [])))
+print(f'[message_count] {mc}')
 "

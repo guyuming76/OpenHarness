@@ -13,8 +13,26 @@ while IFS= read -r line; do
         cwd="${line#"[cwd] "}"
     elif [[ "$line" == "[session_id] "* ]]; then
         sid="${line#"[session_id] "}"
+    elif [[ "$line" == "[time] "* ]]; then
+        time="${line#"[time] "}"
+    elif [[ "$line" == "[message_count] "* ]]; then
+        msgcount="${line#"[message_count] "}"
     fi
 done
+
+if [ -n "${time:-}" ]; then
+    echo "# time"
+    echo ""
+    echo "$time"
+    echo ""
+fi
+
+if [ -n "${msgcount:-}" ]; then
+    echo "# msg"
+    echo ""
+    echo "$msgcount"
+    echo ""
+fi
 
 if [ -n "${cwd:-}" ]; then
     echo "# cwd"

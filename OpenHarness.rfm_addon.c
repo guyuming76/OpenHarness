@@ -22,6 +22,7 @@ extern void save_current_history();
    #define OH_NAME "OpenHarness 智能体"
    #define OH_BUTTON_TOOLTIP "启动 OpenHarness AI 连续对话"
    #define OH_SESSION_LIST "OpenHarness 会话列表"
+   #define OH_SESSION_LIST_PROJECT "OpenHarness 当前项目会话"
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
    #define OH_SESSION_RESUME "OpenHarness 会话延续"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
@@ -29,6 +30,7 @@ extern void save_current_history();
    #define OH_NAME "OpenHarness AI"
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
    #define OH_SESSION_LIST "OpenHarness session list"
+   #define OH_SESSION_LIST_PROJECT "OpenHarness project sessions"
    #define OH_SESSION_DETAIL "OpenHarness session detail"
    #define OH_SESSION_RESUME "OpenHarness session resume"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
@@ -341,7 +343,12 @@ stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor
 const char* oh_toolbar_continue[] = { NULL, "oh -c", NULL };
 const char* oh_session_list[] = {
     NULL,
-    "locate .openharness/data/sessions/|grep \"\\.json\"|xargs ls -lt --time-style=full-iso | awk -v OFS=\"$RFM_SearchResultColumnSeperator\" '{print $9,$6}'"RFM_SearchResultTypeNamePrefix"multitype",
+    "{ find ~/.openharness/data/memory/ -name '*.md' 2>/dev/null; locate .openharness/data/sessions/ | grep \"\\.json\"|xargs ls -1t; }"RFM_SearchResultTypeNamePrefix"multitype",
+    NULL
+};
+const char* oh_project_session_list[] = {
+    NULL,
+    "DIR=\"$HOME/.openharness/data/sessions/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; MEMDIR=\"$HOME/.openharness/data/memory/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; ls -1t \"$MEMDIR\"/*.md 2>/dev/null; { ls -1t \"$DIR\"/session-*.json 2>/dev/null; }"RFM_SearchResultTypeNamePrefix"multitype",
     NULL
 };
 
@@ -349,6 +356,7 @@ RFM_ToolButton tool_buttons_local[] = {
     /* name            icon  func   RunCmd               SRV   DV   Accel  tooltip              showCondition */
     { "oh -c",         NULL, NULL,  oh_toolbar_continue, TRUE, TRUE, 0,    OH_BUTTON_TOOLTIP,    NULL },
     { OH_SESSION_LIST, NULL, NULL,  oh_session_list,     TRUE, TRUE, 0,    NULL,                 NULL },
+    { OH_SESSION_LIST_PROJECT, NULL, NULL, oh_project_session_list, TRUE, TRUE, 0, NULL,          NULL },
 };
 
 const char* oh_show_session_detail[]   = { NULL, "./rfmOHshowSession.sh ", NULL };
@@ -356,6 +364,8 @@ const char* oh_resume_session_newTerm[] = { NULL, "$(./rfmOHGetSessionResumeCmdF
 const char* oh_resume_session[]         = { NULL, "oh", NULL };
 
 #define OH_SESSION_FILENAME_RULE "*/.openharness/data/sessions/*.json"
+#define OH_MEMORY_FILENAME_RULE  "*/.openharness/data/memory/*/*.md"
+
 static RFM_MenuItem filemenu_local[] = {
     /* name                      mime root      mime sub  filenameSuffix              searchResultType            func  runCmd                    showCondition */
     {OH_SESSION_DETAIL,          "application", "json",   OH_SESSION_FILENAME_RULE,   NULL,                       NULL, oh_show_session_detail,    NULL },
@@ -371,9 +381,18 @@ static const char* oh_session_detail_to_json[] = {
     NULL
 };
 
+static const char* oh_memory_to_json[] = {
+    NULL,
+    "./rfmOHmemory2json.sh %s ",
+    NULL
+};
+
+static char* OH_session_list_showColumn[] = {",time,msg,User",NULL};
+static char* OH_memory_list_showColumn[]  = {",time,User",NULL};
 RFM_SearchResultType searchresultTypes[] = {
-    /* name                      ProcessingFunc                           showcol  seperator  cmdTemplate                 desc */
-    { OH_SESSION_FILENAME_RULE,  ProcessJsonInCmdOutputFromSearchResult,  NULL,    NULL,      oh_session_detail_to_json,   "" },
+    /* name                      ProcessingFunc                           showcol                        seperator  cmdTemplate                 desc */
+    { OH_SESSION_FILENAME_RULE,  ProcessJsonInCmdOutputFromSearchResult,  OH_session_list_showColumn,    NULL,      oh_session_detail_to_json,   "" },
+    { OH_MEMORY_FILENAME_RULE,   ProcessJsonInCmdOutputFromSearchResult,  OH_memory_list_showColumn,     NULL,      oh_memory_to_json,           "" },
 };
 
 RFM_builtinCMD builtinCMD_local[] = {
@@ -389,8 +408,10 @@ void rfm_local_enter(char *Addon_dir) {
     /* Wire up RunCmd arrays with stdin interpreter name */
     oh_toolbar_continue[0]         = stdin_cmd_interpretors[0].name;
     oh_session_list[0]             = stdin_cmd_interpretors[0].name;
+    oh_project_session_list[0]     = stdin_cmd_interpretors[0].name;
     oh_show_session_detail[0]      = stdin_cmd_interpretors[0].name;
     oh_session_detail_to_json[0]   = stdin_cmd_interpretors[0].name;
+    oh_memory_to_json[0]           = stdin_cmd_interpretors[0].name;
     oh_resume_session_newTerm[0]   = stdin_cmd_interpretors[0].name;
     oh_resume_session[0]           = stdin_cmd_interpretors[0].name;
 
