@@ -159,7 +159,9 @@ class _StreamRenderer:
         elif isinstance(event, StatusEvent) and event.message:
             self._console.print(f"  [dim]\u2026 {event.message}[/dim]")
         elif isinstance(event, ToolExecutionStarted):
-            self._console.print(f"  [bold cyan]\u2699 {event.tool_name}[/bold cyan] ...")
+            from openharness.ui.output import _summarize_tool_input
+            summary = _summarize_tool_input(event.tool_name, event.tool_input)
+            self._console.print(f"  [bold cyan]\u2699 {event.tool_name}[/bold cyan] [dim]{summary}[/dim]")
         elif isinstance(event, ToolExecutionCompleted):
             if event.is_error:
                 self._console.print(f"  [red]\u2717 {event.tool_name} failed[/red]")
