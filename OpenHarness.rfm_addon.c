@@ -146,29 +146,17 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (!session_id && oh_session_id)
         session_id = oh_session_id;
 
-    /* ── Diagnostic: log rfm context seen by OH ──────────────────────── */
-    {
-        const char *rfm_sel = childAttribs ? getenv("RFM_SELECTED_FILES") : NULL;
-        GList *fl = childAttribs ? childAttribs->fullpath_list_as_RunCmd_parameters : NULL;
-        int n_sel = 0;
-        if (rfm_sel && rfm_sel[0]) {
-            const char *p = rfm_sel;
-            n_sel = 1;
-            while (*p) { if (*p == '\n') n_sel++; p++; }
-        }
-        g_debug("OH context: prompt=%s cwd=%s session=%s RFM_SELECTED_FILES=%d files",
-                prompt, cwd ? cwd : "-", session_id ? session_id : "-", n_sel);
-        if (rfm_sel && rfm_sel[0])
-            g_debug("  RFM_SELECTED_FILES=%s", rfm_sel);
-        if (fl && g_list_first(fl))
-            g_debug("  fullpath_list_as_RunCmd_parameters present");
-        else
-            g_debug("  fullpath_list_as_RunCmd_parameters NULL");
+    /* Extract selected files.  rfm's combine_command_with_selected_files_and_setenv
+     * calls setenv("RFM_SELECTED_FILES", path1\npath2\n..., 1) before dispatching
+     * to this callback.  C's getenv sees it, but Python's os.getenv / os.environ
+     * may cache a stale snapshot in embedded-Python mode.  Therefore, read it
+     * here in C and pass it to Python as an explicit argument. */
+    const char *selected_files_str = NULL;
+    if (childAttribs) {
+        const char *rfm_sel = getenv("RFM_SELECTED_FILES");
+        if (rfm_sel && rfm_sel[0] != '\0')
+            selected_files_str = rfm_sel;
     }
-
-    /* Selected files: rfm's combine_command_with_selected_files_and_setenv
-     * already placed them in RFM_SELECTED_FILES env var (newline-separated).
-     * Python reads them via os.environ in process_prompt(). */
 
     PyGILState_STATE gstate = PyGILState_Ensure();
 
@@ -183,10 +171,12 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     PyObject *pPrompt  = PyUnicode_FromString(prompt);
     PyObject *pCwd     = cwd        ? PyUnicode_FromString(cwd)        : Py_None;
     PyObject *pSessId  = session_id ? PyUnicode_FromString(session_id) : Py_None;
+    PyObject *pSelFiles = selected_files_str ? PyUnicode_FromString(selected_files_str) : Py_None;
 
     Py_INCREF(pCwd);
     Py_INCREF(pSessId);
-    PyObject *pArgs = Py_BuildValue("(OOO)", pPrompt, pCwd, pSessId);
+    Py_INCREF(pSelFiles);
+    PyObject *pArgs = Py_BuildValue("(OOOO)", pPrompt, pCwd, pSessId, pSelFiles);
     PyObject *pResult = PyObject_Call(pProcess, pArgs, NULL);
     if (PyErr_Occurred()) { PyErr_Print(); PyErr_Clear(); }
 
@@ -202,6 +192,7 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     Py_DECREF(pPrompt);
     Py_DECREF(pCwd);
     Py_DECREF(pSessId);
+    Py_DECREF(pSelFiles);
 
     PyGILState_Release(gstate);
 

@@ -198,29 +198,28 @@ class RFMOpenHarness:
         prompt: str,
         cwd: str | None = None,
         session_id: str | None = None,
+        selected_files_str: str | None = None,
     ) -> bool:
         """Process one turn of dialogue.  Called from C's oh_process_prompt.
 
         Returns True to continue OH, False to quit back to rfm bash prompt.
 
-        rfm context (cwd, selected files) is read from environment variables
-        set by rfm's combine_command_with_selected_files_and_setenv() before
-        each prompt dispatch.
+        rfm context (cwd, selected files) is passed as explicit arguments
+        from C code rather than via environment variables, because Python's
+        os.environ / os.getenv can return stale cached values in embedded mode.
         """
         from rich.console import Console
         console = Console(force_terminal=True)
 
         prompt = (prompt or "").strip()
 
-        # Read selected files from env var set by rfm.c
-        # (combine_command_with_selected_files_and_setenv → setenv)
-        selected_files_env = os.environ.get("RFM_SELECTED_FILES", "")
+        # Parse selected files from C side (newline-separated full paths)
         self._pending_selected_files = (
-            [f for f in selected_files_env.split("\n") if f]
-            if selected_files_env else []
+            [f for f in selected_files_str.split("\n") if f]
+            if selected_files_str else []
         )
         _debug_log(
-            f"process_prompt: prompt={prompt!r} RFM_SELECTED_FILES={selected_files_env!r}"
+            f"process_prompt: prompt={prompt!r} selected_files={self._pending_selected_files!r}"
         )
 
         # Empty prompt: just init / continue (CLI mode)
