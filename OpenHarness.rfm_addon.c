@@ -417,7 +417,7 @@ RFM_builtinCMD builtinCMD_local[] = {
 /* ── rfm_local_enter / rfm_local_leave ──────────────────────────────── */
 
 void rfm_local_enter(char *Addon_dir) {
-    fprintf(stderr, "rfm_local_enter: OpenHarness addon loaded from %s\n", Addon_dir);
+    fprintf(stderr, "OpenHarness addon loaded from %s. Note that session json files are matched with %s in session lists here, which  might be different from the env var OPENHARNESS_CONFIG_DIR and OPENHARNESS_DATA_DIR\n", Addon_dir, OH_SESSION_FILENAME_RULE);
     addon_resource.addon_dir = strdup(Addon_dir);
 
     /* Wire up RunCmd arrays with stdin interpreter name */
