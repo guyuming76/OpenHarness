@@ -452,6 +452,9 @@ class RFMOpenHarness:
                 self._loop.run_until_complete(
                     asyncio.gather(*pending, return_exceptions=True)
                 )
+            # Finalize any remaining async generators (e.g. httpx
+            # BoundAsyncStream) so their aclose() is properly awaited.
+            self._loop.run_until_complete(self._loop.shutdown_asyncgens())
             self._loop.close()
             self._loop = None
             self._bundle = None
