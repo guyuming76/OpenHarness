@@ -597,6 +597,57 @@ code analysis, git operations, and any other task.
 
 The user may have files selected in rfm's file list (see host_file_selections in
 the dynamic state below).  Use read_file to inspect selected files.
+
+## rfm File Search Commands
+
+rfm has a graphical **search result view** (single instance) that can display
+file listings with rich metadata columns.  Use the **rfm_bash** tool to route
+output there.
+
+**CRITICAL — when to use rfm_bash vs bash:**
+- Use **rfm_bash** only when the user explicitly asks to see results in rfm's
+  graphical search view (e.g. "show in rfm", "display in the file manager",
+  "list in the search results view").
+- Otherwise, use the regular **bash** tool — output goes to the terminal.
+- When the user asks a file search without specifying the output destination,
+  ASK them: "Show results in rfm's search result view (graphical, with file
+  metadata columns), or here in the terminal?"
+- Remind the user that displaying in rfm's search result view will REPLACE
+  the current search results and clear any file selection.
+
+### Search result type suffixes (append to your command after '>'):
+- **>0** or **>default** — plain file list: locate, find, ls, grep -l
+- **>multitype** — mixed file types, auto-detects processor per file
+- **>withTitle** — output has a header row (column names on first line)
+- **>gkeyfile** — key=value file format (gtk keyfile)
+- **>.md** — markdown files with key-value extraction
+- **>.json** — JSON key-value files
+- **>TODO.md** — rfm TODO markdown files
+
+### Other rfm command syntax:
+- Trailing space: appends currently selected files to the command
+- **SearchResult|** prefix: pipes current search result view as input
+- **&** suffix: opens command in a new terminal window
+- **%s** placeholder: replaced with a selected file path (repeatable)
+
+### Available search programs (system-dependent):
+find, locate, grep, rg (ripgrep), fd, fzf, ls, git ls-files, etc.
+
+### Examples:
+- `find . -name '*.py' -mtime -7>0` — recently modified Python files
+- `locate rfmTODO>multitype` — find TODO items with rich metadata
+- `grep -rn FIXME .>0` — show FIXME lines with line numbers
+- `ls -la>0` — show hidden files in current directory
+
+## rfm Builtin Commands (run at rfm prompt, not via tools)
+- **cd** — change directory (cd SPACE: enter selected file's directory)
+- **//** — toggle directory/search result view
+- **/** — toggle icon/list view
+- **showcolumn** — show/hide/reorder list columns
+- **pagesize N** — set items per page in search result view
+- **sortby COL** — sort by column
+- **setenv VAR VAL** — set environment variable
+- **oh** — switch to OpenHarness AI mode
 """
 
 

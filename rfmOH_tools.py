@@ -10,6 +10,7 @@ These tools allow the AI agent to query the host rfm process's internal state:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # ── shared state (updated by rfmOpenHarness.set_rfm_state) ────────────
@@ -18,6 +19,11 @@ from typing import Any
 # The tools read them to provide rfm context to the agent.
 _cur_path: str = "/"
 _selected_files: list[str] = []
+
+# Queue for commands to be executed by C-side oh_process_prompt after
+# the Python turn completes.  Set by rfm_bash tool, consumed by
+# rfm_run_pending_bash_command() in OpenHarness.rfm_addon.c.
+_pending_rfm_command: str | None = None
 
 
 def update_rfm_state(cur_path: str, selected_files: list[str]) -> None:
@@ -160,7 +166,67 @@ def register_tools(tool_registry) -> None:
         def is_read_only(self, arguments: RfmListDirInput) -> bool:
             return True
 
+    # ── rfm_bash ─────────────────────────────────────────────────────
+    class RfmBashInput(BaseModel):
+        """Execute a bash command in the rfm host process and show results
+        in rfm's search result view.
+
+        IMPORTANT: This will REPLACE the current search results and clear
+        any file selection.  Only use this when the user explicitly wants
+        results in the graphical search view.  Otherwise use the bash tool.
+
+        The command MUST end with a search result type suffix:
+          >0    — plain file list (locate, find, ls)
+          >default — same as >0
+          >multitype — mixed file types, auto-detect per file
+          >withTitle — output has a header row
+          >gkeyfile — key=value file format
+          >.md   — markdown files
+          >.json — JSON files
+          >TODO.md — rfm TODO markdown files
+
+        Also available:
+          Trailing space ' ' — append selected files to command
+          SearchResult| prefix — pipe current search results as input
+          & suffix — run command in a new terminal window
+
+        Examples:
+          find . -name '*.c' -mtime -7>0
+          locate rfmTODO>multitype
+          grep -rn TODO .>0
+        """
+        command: str = Field(description="Bash command with rfm search result suffix, e.g. 'find . -name *.py>0'")
+
+    class RfmBashTool(BaseTool):
+        name = "rfm_bash"
+        description = (
+            "Execute a bash file-search command (find, locate, grep, etc.) and display "
+            "results in rfm's graphical search result view. "
+            "WARNING: this REPLACES the current search results and clears file selection. "
+            "Only use when the user explicitly wants graphical rfm output. "
+            "For terminal output or when the user hasn't specified, use the bash tool instead. "
+            "The command MUST end with a search result type suffix (>0, >multitype, etc.)."
+        )
+
+        input_model = RfmBashInput
+
+        async def execute(
+            self, arguments: RfmBashInput, context: ToolExecutionContext
+        ) -> ToolResult:
+            global _pending_rfm_command
+            cmd = arguments.command.strip()
+            _pending_rfm_command = cmd
+            return ToolResult(
+                output=f"Command queued for rfm execution:\n  {cmd}\n\n"
+                       f"Results will appear in rfm's search result view "
+                       f"(replacing current view) after this response completes."
+            )
+
+        def is_read_only(self, arguments: RfmBashInput) -> bool:
+            return False
+
     # ── Register all tools ───────────────────────────────────────────
     tool_registry.register(RfmCurrentDirTool())
     tool_registry.register(RfmSelectedFilesTool())
     tool_registry.register(RfmListDirTool())
+    tool_registry.register(RfmBashTool())

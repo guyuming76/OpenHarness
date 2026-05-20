@@ -107,6 +107,63 @@ static void oh_sigint_handler(int sig) {
         PyErr_SetInterrupt();
 }
 
+/* ── rfm_exec_bash_for_search_result ──────────────────────────────────
+ *
+ * Called from Python (via pending-command mechanism) to run a bash
+ * command with >0 / >multitype suffix through rfm's pipeline so
+ * results appear in the GTK search result view.
+ *
+ * Must be called on the GTK main thread (which is guaranteed during
+ * oh_process_prompt).
+ */
+extern gboolean parse_and_exec_command_in_gtk_thread(
+    gchar *readlineResult, gboolean from_stdin_readline,
+    const stdin_cmd_interpretor *cmd_interpretor_pointer,
+    RFM_ChildAttribs *childAttribs);
+
+static void rfm_run_pending_bash_command(void) {
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *py_mod = PyImport_ImportModule("rfmOH_tools");
+    if (py_mod == NULL) {
+        PyErr_Clear();
+        PyGILState_Release(gstate);
+        return;
+    }
+    PyObject *py_cmd = PyObject_GetAttrString(py_mod, "_pending_rfm_command");
+    if (py_cmd == NULL || py_cmd == Py_None) {
+        Py_XDECREF(py_cmd);
+        Py_DECREF(py_mod);
+        PyGILState_Release(gstate);
+        return;
+    }
+    const char *cmd_str = PyUnicode_AsUTF8(py_cmd);
+    if (cmd_str == NULL) {
+        PyErr_Clear();
+        PyObject_SetAttrString(py_mod, "_pending_rfm_command", Py_None);
+        Py_DECREF(py_cmd);
+        Py_DECREF(py_mod);
+        PyGILState_Release(gstate);
+        return;
+    }
+    if (cmd_str[0] != '\0') {
+        gchar *cmd_dup = g_strdup(cmd_str);
+        /* Must be heap-allocated: g_spawn_wrapper_ runs async and the
+         * callback (ExecCallback_freeChildAttribs → free_child_attribs)
+         * does g_free(child_attribs) at rfm.c:958.  Stack allocation
+         * would leave a dangling pointer after this function returns. */
+        RFM_ChildAttribs *attrs = g_new0(RFM_ChildAttribs, 1);
+        /* nested call: don't kill OH's readline thread */
+        attrs->parse_and_exec_stdin_command_in_gtk_thread_called_nested_so_do_not_new_readlineThread_afterwards = TRUE;
+        parse_and_exec_command_in_gtk_thread(cmd_dup, FALSE,
+                                             &stdin_cmd_interpretors[0], attrs);
+    }
+    /* clear pending command */
+    PyObject_SetAttrString(py_mod, "_pending_rfm_command", Py_None);
+    Py_DECREF(py_cmd);
+    Py_DECREF(py_mod);
+    PyGILState_Release(gstate);
+}
+
 static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (!oh_ensure_python()) return;
 
@@ -195,6 +252,14 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     Py_DECREF(pSelFiles);
 
     PyGILState_Release(gstate);
+
+    /* Execute any pending bash command queued by Python rfm_bash tool.
+     * Must run on GTK main thread (we are on it) so that
+     * parse_and_exec_command_in_gtk_thread can drive the search
+     * result view update. */
+    if (should_continue) {
+        rfm_run_pending_bash_command();
+    }
 
     if (should_continue) {
         //ResumeReadInput();
