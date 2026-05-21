@@ -351,16 +351,16 @@ static void cmdOpenHarness(wordexp_t *parsed_msg,
      *    Python's process_prompt detects "-c" → continue_session,
      *    empty prompt → eager init (prints "OpenHarness ready …"). ── */
     {
-        RFM_ChildAttribs init_attrs = {0};
+        RFM_ChildAttribs *init_attrs = calloc(1, sizeof(RFM_ChildAttribs));
         if (prompt_args->len > 0) {
             gchar *prompt_str = g_strjoinv(" ", (gchar **)prompt_args->pdata);
-            init_attrs.readlineResultString = g_string_new(prompt_str);
+            init_attrs->readlineResultString = g_string_new(prompt_str);
             g_free(prompt_str);
         } else {
-            init_attrs.readlineResultString = g_string_new("");
+            init_attrs->readlineResultString = g_string_new("");
         }
-        oh_process_prompt(&init_attrs);
-        g_string_free(init_attrs.readlineResultString, TRUE);
+        oh_process_prompt(init_attrs);
+        g_string_free(init_attrs->readlineResultString, TRUE);
     }
     g_ptr_array_free(prompt_args, TRUE);
 }
@@ -396,10 +396,10 @@ stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor
          * "OpenHarness ready (model=…)" prints immediately instea
          * of waiting for the first command at the oh> prompt. */
         {
-                RFM_ChildAttribs init_attrs = {0};
-                init_attrs.readlineResultString = g_string_new("");
-                oh_process_prompt(&init_attrs);
-                g_string_free(init_attrs.readlineResultString, TRUE);
+                RFM_ChildAttribs *init_attrs = calloc(1, sizeof(RFM_ChildAttribs));
+                init_attrs->readlineResultString = g_string_new("");
+                oh_process_prompt(init_attrs);
+                g_string_free(init_attrs->readlineResultString, TRUE);
         }
         return &(addon_stdin_cmd_interpretors[0]);
     }
