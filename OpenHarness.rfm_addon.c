@@ -467,7 +467,7 @@ static const char* oh_memory_to_json[] = {
     NULL
 };
 
-static char* OH_session_list_showColumn[] = {",time,msg,User",NULL};
+static char* OH_session_list_showColumn[] = {",time,msg,in-tk,out-tk,User",NULL};
 static char* OH_memory_list_showColumn[]  = {",time,User",NULL};
 RFM_SearchResultType searchresultTypes[] = {
     /* name                      ProcessingFunc                           showcol                        seperator  cmdTemplate                 desc */

@@ -21,4 +21,9 @@ if ts:
 # message count
 mc = d.get('message_count', len(d.get('messages', [])))
 print(f'[message_count] {mc}')
+
+# token usage (single aggregate per session file)
+usage = d.get('usage', {})
+print(f'[input_tokens] {usage.get(\"input_tokens\", 0)}')
+print(f'[output_tokens] {usage.get(\"output_tokens\", 0)}')
 "

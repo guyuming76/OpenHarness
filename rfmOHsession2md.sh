@@ -17,6 +17,10 @@ while IFS= read -r line; do
         time="${line#"[time] "}"
     elif [[ "$line" == "[message_count] "* ]]; then
         msgcount="${line#"[message_count] "}"
+    elif [[ "$line" == "[input_tokens] "* ]]; then
+        input_tokens="${line#"[input_tokens] "}"
+    elif [[ "$line" == "[output_tokens] "* ]]; then
+        output_tokens="${line#"[output_tokens] "}"
     fi
 done
 
@@ -45,5 +49,19 @@ if [ -n "${sid:-}" ]; then
     echo "# session-id"
     echo ""
     echo "$sid"
+    echo ""
+fi
+
+if [ -n "${input_tokens:-}" ]; then
+    echo "# in-tk"
+    echo ""
+    echo "$input_tokens"
+    echo ""
+fi
+
+if [ -n "${output_tokens:-}" ]; then
+    echo "# out-tk"
+    echo ""
+    echo "$output_tokens"
     echo ""
 fi
