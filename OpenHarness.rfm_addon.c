@@ -26,6 +26,7 @@ extern void save_current_history();
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
    #define OH_SESSION_RESUME "OpenHarness 会话延续"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
+   #define OH_SLEEP "发生请求到后台前等待3秒(用户可能错把当前状态当bash提示符了)，ctrl+c 取消"
 #else
    #define OH_NAME "OpenHarness AI"
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
@@ -34,6 +35,7 @@ extern void save_current_history();
    #define OH_SESSION_DETAIL "OpenHarness session detail"
    #define OH_SESSION_RESUME "OpenHarness session resume"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
+   #define OH_SLEEP "wait 3 seconds before sending query to backend，ctrl+c to interrupt"
 #endif
 
 RFM_ADDON_RESOURCE_TYPE addon_resource = {0};
@@ -97,12 +99,18 @@ extern gchar *Addon_Prompt;
 
 /* ── customCallBackFunc: process one OH prompt (persistent dialogue) ── */
 
+/* volatile flag so oh_process_prompt can detect Ctrl+C during sleep(3)
+ * and abort before calling Python.  sig_atomic_t guarantees safe
+ * read/write from a signal handler. */
+static volatile sig_atomic_t oh_got_sigint = 0;
+
 /* SIGINT handler that sets Python's interrupt flag.  This causes
  * KeyboardInterrupt to be raised in Python code at the next interpreter
  * check, allowing asyncio to cancel the current operation gracefully
  * instead of killing the entire rfm process. */
 static void oh_sigint_handler(int sig) {
     (void)sig;
+    oh_got_sigint = 1;
     if (Py_IsInitialized())
         PyErr_SetInterrupt();
 }
@@ -213,6 +221,19 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         const char *rfm_sel = getenv("RFM_SELECTED_FILES");
         if (rfm_sel && rfm_sel[0] != '\0')
             selected_files_str = rfm_sel;
+    }
+
+    if (g_strcmp0(childAttribs->readlineResultString->str,"")!=0 && childAttribs->readlineResultString->str[0]!='/'){//这里判断命令不为空是因为 init_attr 用的是空命令。/开头的是 /session, /help 等命令
+        printf("%s\n", OH_SLEEP);
+        fflush(stdout);
+        oh_got_sigint = 0;
+        sleep(3);
+        if (oh_got_sigint) {//sleep被ctrl+c中断后，如果不检查标志，会继续执行，其不到终止效果
+            /* User pressed Ctrl+C during the 3-second wait — abort
+             * before sending anything to the LLM backend. */
+            sigaction(SIGINT, &sa_old, NULL);
+            return;
+        }
     }
 
     PyGILState_STATE gstate = PyGILState_Ensure();
