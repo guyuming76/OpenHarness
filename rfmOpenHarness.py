@@ -66,6 +66,52 @@ if _OH_VENV and os.path.isdir(_OH_VENV):
     if os.path.isdir(_venv_bin):
         os.environ["PATH"] = _venv_bin + os.pathsep + os.environ.get("PATH", "")
 
+# ── auto-start Bing→DDG search proxy (China-friendly) ───────────────
+# NOTE: must be after _OH_VENV setup because the proxy needs httpx from the venv.
+# Uses venv's python3, NOT sys.executable — in embedded Python (rfm)
+# sys.executable is the host app, which would spawn another rfm GUI window.
+_PROXY_HOST = os.environ.get("OPENHARNESS_SEARCH_PROXY_HOST", "127.0.0.1")
+_PROXY_PORT = int(os.environ.get("OPENHARNESS_SEARCH_PROXY_PORT", "18080"))
+_PROXY_URL = f"http://{_PROXY_HOST}:{_PROXY_PORT}/search"
+
+def _find_python() -> str:
+    """Return a usable Python interpreter path.
+    
+    In embedded Python (e.g. rfm), sys.executable is the host application,
+    NOT a Python interpreter.  We use the venv's python3 instead.
+    """
+    venv_python = os.path.join(_OH_VENV, "bin", "python3")
+    if os.path.isfile(venv_python):
+        return venv_python
+    # Fallback for non-embedded use: sys.executable is valid Python
+    if "python" in os.path.basename(sys.executable).lower():
+        return sys.executable
+    return "python3"
+
+def _ensure_search_proxy() -> None:
+    """Start the local Bing→DDG search proxy if not already running."""
+    import subprocess as _sp
+    import socket as _sk
+
+    # Check if proxy is already listening
+    try:
+        with _sk.create_connection((_PROXY_HOST, _PROXY_PORT), timeout=0.5):
+            pass  # proxy is up
+    except (OSError, ConnectionRefusedError):
+        proxy_script = os.path.join(_ADDON_DIR, "web_search_bing_proxy.py")
+        if not os.path.isfile(proxy_script):
+            return
+        _sp.Popen(
+            [_find_python(), proxy_script,
+             "--host", _PROXY_HOST, "--port", str(_PROXY_PORT)],
+            stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+            start_new_session=True,
+        )
+
+_ensure_search_proxy()
+if not os.environ.get("OPENHARNESS_WEB_SEARCH_URL"):
+    os.environ["OPENHARNESS_WEB_SEARCH_URL"] = _PROXY_URL
+
 
 # ── debug helper ────────────────────────────────────────────────────
 _DEBUG_LOG = "/tmp/rfm_oh_debug.txt"
