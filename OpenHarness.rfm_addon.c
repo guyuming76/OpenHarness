@@ -23,6 +23,7 @@ extern void save_current_history();
    #define OH_BUTTON_TOOLTIP "启动 OpenHarness AI 连续对话"
    #define OH_SESSION_LIST "OpenHarness 会话列表"
    #define OH_SESSION_LIST_PROJECT "OpenHarness 当前项目会话"
+   #define OH_SESSION_SIMILARITY "OpenHarness 会话相似度(GUI阻塞状态使用，即]命令提示状态)"
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
    #define OH_SESSION_RESUME "OpenHarness 会话延续"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
@@ -32,6 +33,7 @@ extern void save_current_history();
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
    #define OH_SESSION_LIST "OpenHarness session list"
    #define OH_SESSION_LIST_PROJECT "OpenHarness project sessions"
+   #define OH_SESSION_SIMILARITY "OpenHarness session similarity(use in ] command status)"
    #define OH_SESSION_DETAIL "OpenHarness session detail"
    #define OH_SESSION_RESUME "OpenHarness session resume"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
@@ -452,12 +454,18 @@ const char* oh_project_session_list[] = {
     "DIR=\"$HOME/.openharness/data/sessions/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; MEMDIR=\"$HOME/.openharness/data/memory/$(basename \"$rfm_curPath\")-$(echo -n \"$rfm_curPath\" | sha1sum | cut -c1-12)\"; ls -1t \"$MEMDIR\"/*.md || true; { ls -1t \"$DIR\"/session-*.json || true; }"RFM_SearchResultTypeNamePrefix"multitype",
     NULL
 };
+const char* oh_session_similarity[] = {
+    NULL,
+    "\"$OH_ADDON_DIR\"/rfmOHsessionSimilarity.sh"RFM_SearchResultTypeNamePrefix"multitype",
+    NULL
+};
 
 RFM_ToolButton tool_buttons_local[] = {
     /* name            icon  func   RunCmd               SRV   DV   Accel  tooltip              showCondition */
     { "oh -c",         NULL, NULL,  oh_toolbar_continue, TRUE, TRUE, 0,    OH_BUTTON_TOOLTIP,    NULL },
     { OH_SESSION_LIST, NULL, NULL,  oh_session_list,     TRUE, TRUE, 0,    NULL,                 NULL },
     { OH_SESSION_LIST_PROJECT, NULL, NULL, oh_project_session_list, TRUE, TRUE, 0, NULL,          NULL },
+    { OH_SESSION_SIMILARITY, NULL, NULL, oh_session_similarity, TRUE, TRUE, 0, NULL,              NULL },
 };
 
 const char* oh_show_session_detail[]   = { NULL, "./rfmOHshowSession.sh ", NULL };
@@ -505,11 +513,13 @@ RFM_builtinCMD builtinCMD_local[] = {
 void rfm_local_enter(char *Addon_dir) {
     fprintf(stderr, "OpenHarness addon loaded from %s. Note that session json files are matched with %s in session lists here, which  might be different from the env var OPENHARNESS_CONFIG_DIR and OPENHARNESS_DATA_DIR\n", Addon_dir, OH_SESSION_FILENAME_RULE);
     addon_resource.addon_dir = strdup(Addon_dir);
+    setenv("OH_ADDON_DIR", Addon_dir, 1);
 
     /* Wire up RunCmd arrays with stdin interpreter name */
     oh_toolbar_continue[0]         = stdin_cmd_interpretors[0].name;
     oh_session_list[0]             = stdin_cmd_interpretors[0].name;
     oh_project_session_list[0]     = stdin_cmd_interpretors[0].name;
+    oh_session_similarity[0]       = stdin_cmd_interpretors[0].name;
     oh_show_session_detail[0]      = stdin_cmd_interpretors[0].name;
     oh_session_detail_to_json[0]   = stdin_cmd_interpretors[0].name;
     oh_memory_to_json[0]           = stdin_cmd_interpretors[0].name;
