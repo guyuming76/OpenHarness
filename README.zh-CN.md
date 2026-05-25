@@ -1,3 +1,5 @@
+[OpenHarness.rfm_addon.c 插件配置](安装设置.md)
+
 # <img src="assets/logo.png" alt="OpenHarness" width="40" style="vertical-align: middle;"> `oh` — OpenHarness 中文说明
 
 <p align="center">
