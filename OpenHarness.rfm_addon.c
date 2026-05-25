@@ -526,6 +526,8 @@ void rfm_local_enter(char *Addon_dir) {
     oh_resume_session_newTerm[0]   = stdin_cmd_interpretors[0].name;
     oh_resume_session[0]           = stdin_cmd_interpretors[0].name;
 
+    addon_resource.stdin_cmd_interpretors = addon_stdin_cmd_interpretors;
+    addon_resource.stdin_cmd_interpretors_array_size = G_N_ELEMENTS(addon_stdin_cmd_interpretors);
     addon_resource.file_menuitem_definitions_local = filemenu_local;
     addon_resource.file_menuitem_definitions_local_array_size = G_N_ELEMENTS(filemenu_local);
     addon_resource.toolbar_button_definitions_local = tool_buttons_local;
