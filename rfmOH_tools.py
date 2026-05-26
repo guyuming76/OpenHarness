@@ -113,59 +113,6 @@ def register_tools(tool_registry) -> None:
         def is_read_only(self, arguments: RfmSelectedFilesInput) -> bool:
             return True
 
-    # ── rfm_list_dir ─────────────────────────────────────────────────
-    class RfmListDirInput(BaseModel):
-        """List directory contents (uses rfm's current dir by default)."""
-        path: str | None = Field(default=None, description="Directory path; defaults to rfm's current directory")
-        show_hidden: bool = Field(default=False, description="Include hidden files (dotfiles)")
-        max_entries: int = Field(default=100, description="Maximum number of entries to return")
-
-    class RfmListDirTool(BaseTool):
-        name = "rfm_list_dir"
-        description = (
-            "List the contents of the current rfm directory (or a specified path). "
-            "Returns file names with type indicators (d=directory, f=file, l=symlink)."
-        )
-
-        input_model = RfmListDirInput
-
-        async def execute(
-            self, arguments: RfmListDirInput, context: ToolExecutionContext
-        ) -> ToolResult:
-            import os
-
-            target = arguments.path or _cur_path
-            if not os.path.isdir(target):
-                return ToolResult(output=f"Not a directory: {target}", is_error=True)
-
-            try:
-                entries = sorted(os.listdir(target))
-            except PermissionError:
-                return ToolResult(output=f"Permission denied: {target}", is_error=True)
-
-            if not arguments.show_hidden:
-                entries = [e for e in entries if not e.startswith(".")]
-
-            lines = [f"Contents of {target}:"]
-            for entry in entries[: arguments.max_entries]:
-                full = os.path.join(target, entry)
-                try:
-                    if os.path.islink(full):
-                        prefix = "l"
-                    elif os.path.isdir(full):
-                        prefix = "d"
-                    else:
-                        prefix = "f"
-                except OSError:
-                    prefix = "?"
-                lines.append(f"  [{prefix}] {entry}")
-            if len(entries) > arguments.max_entries:
-                lines.append(f"  ... and {len(entries) - arguments.max_entries} more entries")
-            return ToolResult(output="\n".join(lines))
-
-        def is_read_only(self, arguments: RfmListDirInput) -> bool:
-            return True
-
     # ── rfm_bash ─────────────────────────────────────────────────────
     class RfmBashInput(BaseModel):
         """Execute a bash command in the rfm host process and show results
@@ -228,5 +175,4 @@ def register_tools(tool_registry) -> None:
     # ── Register all tools ───────────────────────────────────────────
     tool_registry.register(RfmCurrentDirTool())
     tool_registry.register(RfmSelectedFilesTool())
-    tool_registry.register(RfmListDirTool())
     tool_registry.register(RfmBashTool())
