@@ -27,7 +27,7 @@ extern void save_current_history();
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
    #define OH_SESSION_RESUME "OpenHarness 会话延续"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
-   #define OH_SLEEP "发生请求到后台前等待3秒(用户可能错把当前状态当bash提示符了)，ctrl+c 取消"
+   #define OH_SLEEP "\033[33mctrl+c 停止\033[0m"
 #else
    #define OH_NAME "OpenHarness AI"
    #define OH_BUTTON_TOOLTIP "Start OpenHarness continuous conversation"
@@ -37,7 +37,7 @@ extern void save_current_history();
    #define OH_SESSION_DETAIL "OpenHarness session detail"
    #define OH_SESSION_RESUME "OpenHarness session resume"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
-   #define OH_SLEEP "wait 3 seconds before sending query to backend，ctrl+c to interrupt"
+   #define OH_SLEEP "\033[33mctrl+c to stop\033[0m"
 #endif
 
 RFM_ADDON_RESOURCE_TYPE addon_resource = {0};
