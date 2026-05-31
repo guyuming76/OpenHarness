@@ -446,7 +446,7 @@ stdin_cmd_interpretor* check_cmd_interpretor_switch_or_effective_cmd_interpretor
 const char* oh_toolbar_continue[] = { NULL, "oh -c", NULL };
 const char* oh_session_list[] = {
     NULL,
-    "{ find ~/.openharness/data/memory/ -name '*.md' 2>/dev/null; locate .openharness/data/sessions/ | grep \"\\.json\"|xargs ls -1t; }"RFM_SearchResultTypeNamePrefix"multitype",
+    "{ find ~/.openharness/data/memory/ -name '*.md' 2>/dev/null; locate .openharness/data/sessions/ | grep \"\\.json$\"|xargs ls -1t; }"RFM_SearchResultTypeNamePrefix"multitype",
     NULL
 };
 const char* oh_project_session_list[] = {
