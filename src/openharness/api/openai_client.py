@@ -358,8 +358,14 @@ class OpenAICompatibleClient:
             if chunk_finish:
                 finish_reason = chunk_finish
 
-            # Accumulate reasoning_content from thinking models (not shown to user)
-            reasoning_piece = getattr(delta, "reasoning_content", None) or ""
+            # Accumulate reasoning from thinking models (not shown to user).
+            # Standard OpenAI-compatible providers use "reasoning_content";
+            # Ollama uses "reasoning" (without the _content suffix).
+            reasoning_piece = (
+                getattr(delta, "reasoning_content", None)
+                or getattr(delta, "reasoning", None)
+                or ""
+            )
             if reasoning_piece:
                 collected_reasoning += reasoning_piece
 
@@ -401,6 +407,20 @@ class OpenAICompatibleClient:
         content: list[ContentBlock] = []
         if collected_content:
             content.append(TextBlock(text=collected_content))
+        elif collected_reasoning:
+            # Fallback: use reasoning as visible content when the model
+            # consumed its entire token budget on thinking (or otherwise
+            # produced no separate content field).  This is common with
+            # Ollama thinking models such as qwen3.5 that stream reasoning
+            # via the non-standard "reasoning" delta key.
+            log.warning(
+                "model produced no visible content; falling back to "
+                "reasoning (%d chars)", len(collected_reasoning),
+            )
+            content.append(TextBlock(text=collected_reasoning))
+            # Don't double-replay reasoning_content on the next turn when
+            # we've already promoted it to visible content.
+            collected_reasoning = ""
 
         for _idx in sorted(collected_tool_calls.keys()):
             tc = collected_tool_calls[_idx]
