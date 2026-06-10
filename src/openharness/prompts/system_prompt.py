@@ -103,7 +103,8 @@ def build_system_prompt(
     if env is None:
         env = get_environment_info(cwd=cwd)
 
-    base = custom_prompt if custom_prompt is not None else _BASE_SYSTEM_PROMPT
-    env_section = _format_environment_section(env)
+    if custom_prompt is not None:
+        return custom_prompt
 
-    return f"{base}\n\n{env_section}"
+    env_section = _format_environment_section(env)
+    return f"{_BASE_SYSTEM_PROMPT}\n\n{env_section}"

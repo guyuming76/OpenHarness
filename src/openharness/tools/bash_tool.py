@@ -132,10 +132,12 @@ async def _drain_available_output(
         output_buffer.extend(chunk)
 
 
+_NO_OUTPUT_MARKER = "(no output from command)"
+
 def _format_output(output_buffer: bytearray) -> str:
     text = output_buffer.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
     if not text:
-        return "(no output)"
+        return _NO_OUTPUT_MARKER
     if len(text) > 12000:
         return f"{text[:12000]}\n...[truncated]..."
     return text
@@ -144,7 +146,7 @@ def _format_output(output_buffer: bytearray) -> str:
 def _format_timeout_output(output_buffer: bytearray, *, command: str, timeout_seconds: int) -> str:
     parts = [f"Command timed out after {timeout_seconds} seconds."]
     text = _format_output(output_buffer)
-    if text != "(no output)":
+    if text != _NO_OUTPUT_MARKER:
         parts.extend(["", "Partial output:", text])
     hint = _interactive_command_hint(command=command, output=text)
     if hint:

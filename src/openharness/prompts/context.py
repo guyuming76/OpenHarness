@@ -94,49 +94,56 @@ def build_runtime_system_prompt(
     if not is_coordinator_mode() and settings.system_prompt is None:
         sections[0] = build_system_prompt(cwd=str(cwd))
 
+    # When a custom system_prompt is set (e.g. from a provider profile for a
+    # small local model), skip auto-append sections that would bloat the prompt.
+    compact = settings.system_prompt is not None
+
     if settings.fast_mode:
         sections.append(
             "# Session Mode\nFast mode is enabled. Prefer concise replies, minimal tool use, and quicker progress over exhaustive exploration."
         )
 
-    sections.append(
-        "# Reasoning Settings\n"
-        f"- Effort: {settings.effort}\n"
-        f"- Passes: {settings.passes}\n"
-        "Adjust depth and iteration count to match these settings while still completing the task."
-    )
+    if not compact:
+        sections.append(
+            "# Reasoning Settings\n"
+            f"- Effort: {settings.effort}\n"
+            f"- Passes: {settings.passes}\n"
+            "Adjust depth and iteration count to match these settings while still completing the task."
+        )
 
-    skills_section = _build_skills_section(
-        cwd,
-        extra_skill_dirs=extra_skill_dirs,
-        extra_plugin_roots=extra_plugin_roots,
-        settings=settings,
-    )
-    if skills_section and not is_coordinator_mode():
-        sections.append(skills_section)
+    if not compact:
+        skills_section = _build_skills_section(
+            cwd,
+            extra_skill_dirs=extra_skill_dirs,
+            extra_plugin_roots=extra_plugin_roots,
+            settings=settings,
+        )
+        if skills_section and not is_coordinator_mode():
+            sections.append(skills_section)
 
-    if not is_coordinator_mode():
+    if not is_coordinator_mode() and not compact:
         sections.append(_build_delegation_section())
 
     claude_md = load_claude_md_prompt(cwd)
-    if claude_md:
+    if claude_md and not compact:
         sections.append(claude_md)
 
     local_rules = load_local_rules()
-    if local_rules:
+    if local_rules and not compact:
         sections.append(f"# Local Environment Rules\n\n{local_rules}")
 
-    for title, path in (
-        ("Issue Context", get_project_issue_file(cwd)),
-        ("Pull Request Comments", get_project_pr_comments_file(cwd)),
-        ("Active Repo Context", get_project_active_repo_context_path(cwd)),
-    ):
-        if path.exists():
-            content = path.read_text(encoding="utf-8", errors="replace").strip()
-            if content:
-                sections.append(f"# {title}\n\n```md\n{content[:12000]}\n```")
+    if not compact:
+        for title, path in (
+            ("Issue Context", get_project_issue_file(cwd)),
+            ("Pull Request Comments", get_project_pr_comments_file(cwd)),
+            ("Active Repo Context", get_project_active_repo_context_path(cwd)),
+        ):
+            if path.exists():
+                content = path.read_text(encoding="utf-8", errors="replace").strip()
+                if content:
+                    sections.append(f"# {title}\n\n```md\n{content[:12000]}\n```")
 
-    if include_project_memory and settings.memory.enabled:
+    if include_project_memory and settings.memory.enabled and not compact:
         memory_section = load_memory_prompt(
             cwd,
             max_entrypoint_lines=settings.memory.max_entrypoint_lines,

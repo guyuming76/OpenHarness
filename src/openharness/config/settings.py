@@ -127,6 +127,7 @@ class ProviderProfile(BaseModel):
     allowed_models: list[str] = Field(default_factory=list)
     context_window_tokens: int | None = None
     auto_compact_threshold_tokens: int | None = None
+    system_prompt_file: str | None = None
 
     @property
     def resolved_model(self) -> str:
@@ -607,6 +608,13 @@ class Settings(BaseModel):
         """Project the active profile back onto legacy flat settings fields."""
         profile_name, profile = self.resolve_profile()
         configured_model = (profile.last_model or "").strip() or profile.default_model
+        # Profile-level system_prompt_file: read prompt from file, fall back to global
+        next_system_prompt = self.system_prompt
+        if profile.system_prompt_file:
+            try:
+                next_system_prompt = Path(profile.system_prompt_file).read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
         return self.model_copy(
             update={
                 "active_profile": profile_name,
@@ -616,6 +624,7 @@ class Settings(BaseModel):
                 "base_url": profile.base_url,
                 "context_window_tokens": profile.context_window_tokens,
                 "auto_compact_threshold_tokens": profile.auto_compact_threshold_tokens,
+                "system_prompt": next_system_prompt,
                 "model": resolve_model_setting(
                     configured_model,
                     profile.provider,

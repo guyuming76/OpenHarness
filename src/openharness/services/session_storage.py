@@ -279,6 +279,7 @@ def resolve_session_params(
     return {
         "cwd": session_data.get("cwd") or str(Path(cwd).resolve()),
         "model": session_data.get("model") or model,
+        "system_prompt": session_data.get("system_prompt"),
         "restore_messages": session_data.get("messages"),
         "restore_tool_metadata": session_data.get("tool_metadata"),
     }
