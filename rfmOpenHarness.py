@@ -233,7 +233,6 @@ class RFMOpenHarness:
         self._effort: str | None = None
         self._max_turns: int = 0
         self._debug: bool = False
-        self._base_system_prompt: str = ""
         self._rfm_selected_files: list[str] = []
 
     # ── main entry point (called from C via oh_process_prompt) ─────
@@ -527,20 +526,12 @@ class RFMOpenHarness:
         )
         await start_runtime(self._bundle)
 
-        if self._system_prompt_override:
-            self._base_system_prompt = (
-                self._system_prompt_override + "\n\n" +
-                _build_rfm_system_prompt_extension(cur_path)
-            )
-        else:
-            rfm_context = _build_rfm_system_prompt_extension(cur_path)
-            self._base_system_prompt = (
-                self._bundle.engine.system_prompt + "\n\n" + rfm_context
-            )
-        self._bundle.engine.set_system_prompt(self._base_system_prompt)
-
-        _register_rfm_tools(self._bundle.tool_registry,
-                           compact=self._system_prompt_override is not None)
+        # Determine compact mode: skip rfm_bash when user provided a custom
+        # system prompt (CLI --system-prompt or profile system_prompt_file).
+        settings = self._bundle.current_settings()
+        is_compact = (self._system_prompt_override is not None
+                      or settings.system_prompt is not None)
+        _register_rfm_tools(self._bundle.tool_registry, compact=is_compact)
 
         console.print(
             f"[green]OpenHarness ready[/green] "
@@ -557,15 +548,6 @@ class RFMOpenHarness:
         console = Console(force_terminal=True)
 
         self._renderer.reset()
-
-        if self._bundle is not None:
-            rfm_state = _build_rfm_state_section(
-                self._bundle.engine.cwd,
-                getattr(self, "_rfm_selected_files", []),
-            )
-            self._bundle.engine.set_system_prompt(
-                self._base_system_prompt + rfm_state
-            )
 
         async def _print_system(msg: str) -> None:
             console.print(f"[yellow]{msg}[/yellow]")
@@ -608,85 +590,8 @@ def get_instance() -> RFMOpenHarness:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  rfm system-prompt context
+#  rfm tools
 # ═══════════════════════════════════════════════════════════════════════
-
-def _build_rfm_system_prompt_extension(cur_path: str) -> str:
-    return f"""# Host Environment
-You are running as an embedded AI agent inside **rfm**, a GTK-based file manager.
-The current working directory is: {cur_path}
-
-You have full access to the filesystem through your standard tools (read_file,
-write_file, edit_file, bash, etc.).  You can help the user with file management,
-code analysis, git operations, and any other task.
-
-The user may have files selected in rfm's file list (see host_file_selections in
-the dynamic state below).  Use read_file to inspect selected files.
-
-## rfm File Search Commands
-
-rfm has a graphical **search result view** (single instance) that can display
-file listings with rich metadata columns.  Use the **rfm_bash** tool to route
-output there.
-
-**CRITICAL — when to use rfm_bash vs bash:**
-- Use **rfm_bash** only when the user explicitly asks to see results in rfm's
-  graphical search view (e.g. "show in rfm", "display in the file manager",
-  "list in the search results view").
-- Otherwise, use the regular **bash** tool — output goes to the terminal.
-- When the user asks a file search without specifying the output destination,
-  ASK them: "Show results in rfm's search result view (graphical, with file
-  metadata columns), or here in the terminal?"
-- Remind the user that displaying in rfm's search result view will REPLACE
-  the current search results and clear any file selection.
-
-### Search result type suffixes (append to your command after '>'):
-- **>0** or **>default** — plain file list: locate, find, ls, grep -l
-- **>multitype** — mixed file types, auto-detects processor per file
-- **>withTitle** — output has a header row (column names on first line)
-- **>gkeyfile** — key=value file format (gtk keyfile)
-- **>.md** — markdown files with key-value extraction
-- **>.json** — JSON key-value files
-- **>TODO.md** — rfm TODO markdown files
-
-### Other rfm command syntax:
-- Trailing space: appends currently selected files to the command
-- **SearchResult|** prefix: pipes current search result view as input
-- **&** suffix: opens command in a new terminal window
-- **%s** placeholder: replaced with a selected file path (repeatable)
-
-### Available search programs (system-dependent):
-find, locate, grep, rg (ripgrep), fd, fzf, ls, git ls-files, etc.
-
-### Examples:
-- `find . -name '*.py' -mtime -7>0` — recently modified Python files
-- `locate rfmTODO>multitype` — find TODO items with rich metadata
-- `grep -rn FIXME .>0` — show FIXME lines with line numbers
-- `ls -la>0` — show hidden files in current directory
-
-## rfm Builtin Commands (run at rfm prompt, not via tools)
-- **cd** — change directory (cd SPACE: enter selected file's directory)
-- **//** — toggle directory/search result view
-- **/** — toggle icon/list view
-- **showcolumn** — show/hide/reorder list columns
-- **pagesize N** — set items per page in search result view
-- **sortby COL** — sort by column
-- **setenv VAR VAL** — set environment variable
-- **oh** — switch to OpenHarness AI mode
-"""
-
-
-def _build_rfm_state_section(cur_path: str,
-                              selected_files: list[str]) -> str:
-    lines = ["\n# Current Host State", f"- Host cwd: {cur_path}"]
-    if selected_files:
-        lines.append(f"- Host selected files ({len(selected_files)}):")
-        for f in selected_files:
-            lines.append(f"  - {f}")
-    else:
-        lines.append("- Host selected files: (none)")
-    return "\n".join(lines)
-
 
 def _register_rfm_tools(tool_registry, *, compact: bool = False) -> None:
     try:

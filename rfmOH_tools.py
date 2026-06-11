@@ -106,6 +106,10 @@ def register_tools(tool_registry, *, compact: bool = False) -> None:
         any file selection.  Only use this when the user explicitly wants
         results in the graphical search view.  Otherwise use the bash tool.
 
+        When the user asks for a file search without specifying the output
+        destination, ASK them: "Show results in rfm's search result view
+        (graphical, with file metadata columns), or here in the terminal?"
+
         The command MUST end with a search result type suffix:
           >0    — plain file list (locate, find, ls)
           >default — same as >0
@@ -118,13 +122,18 @@ def register_tools(tool_registry, *, compact: bool = False) -> None:
 
         Also available:
           Trailing space ' ' — append selected files to command
+          %s — placeholder replaced with a selected file path (repeatable)
           SearchResult| prefix — pipe current search results as input
           & suffix — run command in a new terminal window
+
+        Available search programs (system-dependent):
+        find, locate, grep, rg (ripgrep), fd, fzf, ls, git ls-files, etc.
 
         Examples:
           find . -name '*.c' -mtime -7>0
           locate rfmTODO>multitype
           grep -rn TODO .>0
+          ls -la>0
         """
         command: str = Field(description="Bash command with rfm search result suffix, e.g. 'find . -name *.py>0'")
 
@@ -136,7 +145,12 @@ def register_tools(tool_registry, *, compact: bool = False) -> None:
             "WARNING: this REPLACES the current search results and clears file selection. "
             "Only use when the user explicitly wants graphical rfm output. "
             "For terminal output or when the user hasn't specified, use the bash tool instead. "
-            "The command MUST end with a search result type suffix (>0, >multitype, etc.)."
+            "When the user doesn't specify output destination, ASK them. "
+            "The command MUST end with a search result type suffix (>0, >multitype, etc.). "
+            "Use %s as placeholder for selected file paths. "
+            "Also supports rfm builtin commands: cd, //, /, showcolumn, pagesize N, "
+            "sortby COL, setenv VAR VAL, oh. "
+            "TODO: refine builtin command descriptions and argument formats."
         )
 
         input_model = RfmBashInput
