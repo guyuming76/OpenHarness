@@ -306,8 +306,9 @@ class RFMOpenHarness:
 
         # Sync rfm state before each turn (selected files may have changed)
         if self._bundle is not None:
+            cur = cwd or os.getcwd()
             self.set_rfm_state(
-                self._rfm_cur_path,
+                cur,
                 getattr(self, "_pending_selected_files", []) or [],
             )
 

@@ -25,7 +25,6 @@ extern void save_current_history();
    #define OH_SESSION_LIST_PROJECT "OpenHarness 当前项目会话"
    #define OH_SESSION_SIMILARITY "OpenHarness 会话相似度(GUI阻塞状态使用，即]命令提示状态)"
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
-   #define OH_SESSION_RESUME "OpenHarness 会话延续"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
    #define OH_SLEEP "\033[33mctrl+c 停止\033[0m"
 #else
@@ -35,7 +34,6 @@ extern void save_current_history();
    #define OH_SESSION_LIST_PROJECT "OpenHarness project sessions"
    #define OH_SESSION_SIMILARITY "OpenHarness session similarity(use in ] command status)"
    #define OH_SESSION_DETAIL "OpenHarness session detail"
-   #define OH_SESSION_RESUME "OpenHarness session resume"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
    #define OH_SLEEP "\033[33mctrl+c to stop\033[0m"
 #endif
@@ -48,7 +46,6 @@ static PyObject *py_oh_module = NULL;
 static PyObject *py_oh_instance = NULL;
 
 /* ── Context carried across OH builtin → cmdInterpretor switch ─────── */
-static gchar *oh_cwd = NULL;
 static gchar *oh_session_id = NULL;
 
 /* ── Ensure Python OH module & instance are ready ──────────────────── */
@@ -196,22 +193,12 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (childAttribs && childAttribs->readlineResultString)
         prompt = childAttribs->readlineResultString->str;
 
-    /* Extract cwd / session-id from childAttribs->env (priority),
-     * then fall back to static globals set by builtin "oh" command. */
-    const char *cwd = NULL;
-    const char *session_id = NULL;
-    if (childAttribs && childAttribs->env) {
-        for (gchar **envp = childAttribs->env; *envp != NULL; envp++) {
-            if (g_str_has_prefix(*envp, "cwd="))
-                cwd = *envp + 4;
-            else if (g_str_has_prefix(*envp, "session-id="))
-                session_id = *envp + 11;
-        }
-    }
-    if (!cwd && oh_cwd)
-        cwd = oh_cwd;
-    if (!session_id && oh_session_id)
-        session_id = oh_session_id;
+    /* cwd: rfm_curPath is always up-to-date because set_rfm_curPath_internal()
+     * calls both chdir() and g_setenv("rfm_curPath",…).  C's getenv() is
+     * NOT affected by the embedded-Python-env-caching issue. */
+    const char *cwd = getenv("rfm_curPath");
+    /* session-id only comes from --resume (set by cmdOpenHarness) */
+    const char *session_id = oh_session_id;
 
     /* Extract selected files.  rfm's combine_command_with_selected_files_and_setenv
      * calls setenv("RFM_SELECTED_FILES", path1\npath2\n..., 1) before dispatching
@@ -288,7 +275,6 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         //ResumeReadInput();
     } else {
         /* /quit: switch back to default bash cmdInterpretor */
-        g_free(oh_cwd);        oh_cwd = NULL;
         g_free(oh_session_id); oh_session_id = NULL;
         save_current_history();
         snprintf(rfm_historyFile_ParentDirectory, sizeof(rfm_historyFile_ParentDirectory),
@@ -328,36 +314,22 @@ static void cmdOpenHarness(wordexp_t *parsed_msg,
                            GString  *readline_result_string_after_file_name_substitution,
                            RFM_ChildAttribs *childAttribs) {
     (void)readline_result_string_after_file_name_substitution;
+    (void)childAttribs;
 
-    /* ── Parse --cwd / --resume from wordexp-parsed args ─────────── */
-    g_free(oh_cwd);
+    /* ── Parse --resume from wordexp-parsed args ───────────────────── */
     g_free(oh_session_id);
-    oh_cwd = NULL;
     oh_session_id = NULL;
 
     /* Build a g_strv of remaining (non-flag) args to pass as prompt.
-     * e.g. "oh -c" → prompt "-c"; "oh --cwd /p --resume s" → prompt "" */
+     * e.g. "oh --resume s" → prompt "" */
     GPtrArray *prompt_args = g_ptr_array_new();
 
     for (size_t i = 1; i < parsed_msg->we_wordc; i++) {
-        if (g_strcmp0(parsed_msg->we_wordv[i], "--cwd") == 0 && i + 1 < parsed_msg->we_wordc) {
-            oh_cwd = g_strdup(parsed_msg->we_wordv[i + 1]);
-            i++;
-        } else if (g_strcmp0(parsed_msg->we_wordv[i], "--resume") == 0 && i + 1 < parsed_msg->we_wordc) {
+        if (g_strcmp0(parsed_msg->we_wordv[i], "--resume") == 0 && i + 1 < parsed_msg->we_wordc) {
             oh_session_id = g_strdup(parsed_msg->we_wordv[i + 1]);
             i++;
         } else {
             g_ptr_array_add(prompt_args, parsed_msg->we_wordv[i]);
-        }
-    }
-
-    /* ── Fallback: check childAttribs->env (as set by rfm file menu) ─ */
-    if (childAttribs && childAttribs->env) {
-        for (gchar **envp = childAttribs->env; *envp != NULL; envp++) {
-            if (!oh_cwd && g_str_has_prefix(*envp, "cwd="))
-                oh_cwd = g_strdup(*envp + 4);
-            else if (!oh_session_id && g_str_has_prefix(*envp, "session-id="))
-                oh_session_id = g_strdup(*envp + 11);
         }
     }
 
@@ -470,7 +442,6 @@ RFM_ToolButton tool_buttons_local[] = {
 
 const char* oh_show_session_detail[]   = { NULL, "./rfmOHshowSession.sh ", NULL };
 const char* oh_resume_session_newTerm[] = { NULL, "$(./rfmOHGetSessionResumeCmdFromSessionJsonFullPath.sh %s) & ", NULL };
-const char* oh_resume_session[]         = { NULL, "oh", NULL };
 
 #define OH_SESSION_FILENAME_RULE "*/.openharness/data/sessions/*.json"
 #define OH_MEMORY_FILENAME_RULE  "*/.openharness/data/memory/*/*.md"
@@ -479,7 +450,6 @@ static RFM_MenuItem filemenu_local[] = {
     /* name                      mime root      mime sub  filenameSuffix              searchResultType            func  runCmd                    showCondition */
     {OH_SESSION_DETAIL,          "application", "json",   OH_SESSION_FILENAME_RULE,   NULL,                       NULL, oh_show_session_detail,    NULL },
     {OH_SESSION_RESUME_newTerm,  "application", "json",   OH_SESSION_FILENAME_RULE,   NULL,                       NULL, oh_resume_session_newTerm, NULL },
-    {OH_SESSION_RESUME,          "application", "json",   OH_SESSION_FILENAME_RULE,   OH_SESSION_FILENAME_RULE,   NULL, oh_resume_session,         NULL },
 };
 
 /* ── Search result type ──────────────────────────────────────────────── */
@@ -524,7 +494,6 @@ void rfm_local_enter(char *Addon_dir) {
     oh_session_detail_to_json[0]   = stdin_cmd_interpretors[0].name;
     oh_memory_to_json[0]           = stdin_cmd_interpretors[0].name;
     oh_resume_session_newTerm[0]   = stdin_cmd_interpretors[0].name;
-    oh_resume_session[0]           = stdin_cmd_interpretors[0].name;
 
     addon_resource.stdin_cmd_interpretors = addon_stdin_cmd_interpretors;
     addon_resource.stdin_cmd_interpretors_array_size = G_N_ELEMENTS(addon_stdin_cmd_interpretors);
