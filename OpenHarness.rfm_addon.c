@@ -26,6 +26,7 @@ extern void save_current_history();
    #define OH_SESSION_SIMILARITY "OpenHarness 会话相似度(GUI阻塞状态使用，即]命令提示状态)"
    #define OH_SESSION_DETAIL "OpenHarness 会话详情"
    #define OH_SESSION_RESUME_newTerm "OpenHarness 会话延续(新终端窗口)"
+   #define OH_CWD_WARNING "OpenHarness: rfm 内不支持 --cwd 参数。请先在 rfm 中用 cd 命令切换到目标目录，再运行 oh 命令。"
    #define OH_SLEEP "\033[33mctrl+c 停止\033[0m"
 #else
    #define OH_NAME "OpenHarness AI"
@@ -36,6 +37,7 @@ extern void save_current_history();
    #define OH_SESSION_DETAIL "OpenHarness session detail"
    #define OH_SESSION_RESUME_newTerm "OpenHarness session resume in new term"
    #define OH_SLEEP "\033[33mctrl+c to stop\033[0m"
+   #define OH_CWD_WARNING "OpenHarness: --cwd is not supported inside rfm. Please use rfm's cd command to switch to the desired working directory first, then run 'oh' again."
 #endif
 
 RFM_ADDON_RESOURCE_TYPE addon_resource = {0};
@@ -302,7 +304,7 @@ const stdin_cmd_interpretor addon_stdin_cmd_interpretors[] = {
 
 /* ── builtin command "oh": wrapper that switches to cmdInterpretor ─────
  *
- * Parses CLI args (--cwd, --resume, etc.) and switches to the OH
+ * Parses CLI args (--resume) and switches to the OH
  * persistent-dialogue cmdInterpretor.  Does NOT call rfmOpenHarness.run()
  * directly — instead uses oh_process_prompt for eager init, after which
  * every subsequent prompt stays in OH mode.
@@ -325,6 +327,11 @@ static void cmdOpenHarness(wordexp_t *parsed_msg,
     GPtrArray *prompt_args = g_ptr_array_new();
 
     for (size_t i = 1; i < parsed_msg->we_wordc; i++) {
+        if (g_strcmp0(parsed_msg->we_wordv[i], "--cwd") == 0) {
+            g_warning("%s", OH_CWD_WARNING);
+            g_ptr_array_free(prompt_args, TRUE);
+            return;
+        }
         if (g_strcmp0(parsed_msg->we_wordv[i], "--resume") == 0 && i + 1 < parsed_msg->we_wordc) {
             oh_session_id = g_strdup(parsed_msg->we_wordv[i + 1]);
             i++;

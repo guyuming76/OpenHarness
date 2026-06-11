@@ -3,7 +3,6 @@
 rfm-specific tools for the OpenHarness agent.
 
 These tools allow the AI agent to query the host rfm process's internal state:
-- current directory
 - selected files
 - file attributes (size, mtime, etc.)
 """
@@ -17,7 +16,6 @@ from typing import Any
 
 # These are module-level globals set by rfmOpenHarness before each turn.
 # The tools read them to provide rfm context to the agent.
-_cur_path: str = "/"
 _selected_files: list[str] = []
 
 # Queue for commands to be executed by C-side oh_process_prompt after
@@ -26,10 +24,9 @@ _selected_files: list[str] = []
 _pending_rfm_command: str | None = None
 
 
-def update_rfm_state(cur_path: str, selected_files: list[str]) -> None:
+def update_rfm_state(selected_files: list[str]) -> None:
     """Update the shared rfm state (called by rfmOpenHarness)."""
-    global _cur_path, _selected_files
-    _cur_path = cur_path
+    global _selected_files
     _selected_files = list(selected_files) if selected_files else []
 
 
@@ -42,24 +39,6 @@ def register_tools(tool_registry, *, compact: bool = False) -> None:
     """
     from openharness.tools.base import BaseTool, ToolExecutionContext, ToolResult
     from pydantic import BaseModel, Field
-
-    # ── rfm_current_dir ──────────────────────────────────────────────
-    class RfmCurrentDirInput(BaseModel):
-        pass
-
-    class RfmCurrentDirTool(BaseTool):
-        name = "rfm_current_dir"
-        description = "Get the current working directory of the rfm file manager host process."
-
-        input_model = RfmCurrentDirInput
-
-        async def execute(
-            self, arguments: RfmCurrentDirInput, context: ToolExecutionContext
-        ) -> ToolResult:
-            return ToolResult(output=_cur_path)
-
-        def is_read_only(self, arguments: RfmCurrentDirInput) -> bool:
-            return True
 
     # ── rfm_selected_files ───────────────────────────────────────────
     class RfmSelectedFilesInput(BaseModel):
@@ -178,7 +157,6 @@ def register_tools(tool_registry, *, compact: bool = False) -> None:
             return False
 
     # ── Register all tools ───────────────────────────────────────────
-    tool_registry.register(RfmCurrentDirTool())
     tool_registry.register(RfmSelectedFilesTool())
     if not compact:
         tool_registry.register(RfmBashTool())

@@ -234,7 +234,6 @@ class RFMOpenHarness:
         self._max_turns: int = 0
         self._debug: bool = False
         self._base_system_prompt: str = ""
-        self._rfm_cur_path: str = "/"
         self._rfm_selected_files: list[str] = []
 
     # ── main entry point (called from C via oh_process_prompt) ─────
@@ -271,8 +270,6 @@ class RFMOpenHarness:
         # Empty prompt: just init / continue (CLI mode)
         if not prompt:
             cli_args = []
-            if cwd:
-                cli_args.extend(["--cwd", cwd])
             if session_id:
                 cli_args.extend(["--resume", session_id])
             _debug_log(f"empty prompt, cwd={cwd!r} session_id={session_id!r} cli_args={cli_args!r}")
@@ -288,8 +285,6 @@ class RFMOpenHarness:
                 cli_args = shlex.split(prompt)
             except ValueError:
                 cli_args = prompt.split()
-            if cwd:
-                cli_args.extend(["--cwd", cwd])
             if session_id:
                 cli_args.extend(["--resume", session_id])
             self._ensure_init_from_cli(cli_args)
@@ -298,8 +293,6 @@ class RFMOpenHarness:
         # Everything else: delegate to handle_line (OH commands + messages)
         if self._bundle is None:
             cli_args = []
-            if cwd:
-                cli_args.extend(["--cwd", cwd])
             if session_id:
                 cli_args.extend(["--resume", session_id])
             self._ensure_init_from_cli(cli_args)
@@ -344,27 +337,10 @@ class RFMOpenHarness:
             _debug_log(f"_parse_oh_args returned None")
             return None
 
-        # Click --cwd has a default (str(Path.cwd())) evaluated at import
-        # time, so params.get("cwd") is always truthy even when --cwd was
-        # not explicitly passed.  Only honor it when it appears in args.
-        cwd_from_args = None
-        if "--cwd" in args:
-            try:
-                idx = args.index("--cwd")
-                if idx + 1 < len(args):
-                    cwd_from_args = args[idx + 1]
-            except ValueError:
-                pass
-        pwd_env = os.environ.get("PWD")
-        real_cwd = os.getcwd()
-        click_default = params.get("cwd")
-        _debug_log(f"args={args!r} cwd_from_args={cwd_from_args!r} PWD={pwd_env!r} getcwd()={real_cwd!r} click_default_cwd={click_default!r}")
-        # PWD env var may be stale (not updated by rfm's cd builtin),
-        # but rfm does chdir() in set_rfm_curPath_internal, so os.getcwd()
-        # always reflects the real current directory.
-        cur_path = (cwd_from_args or real_cwd
-                    or os.environ.get("HOME") or "/")
-        _debug_log(f"resolved cur_path={cur_path!r}")
+        # rfm does chdir() in set_rfm_curPath_internal, so os.getcwd()
+        # always reflects the real current directory (matching rfm_curPath).
+        cur_path = os.getcwd() or os.environ.get("HOME") or "/"
+        _debug_log(f"args={args!r} getcwd()={cur_path!r}")
 
         from openharness.services.session_storage import resolve_session_params
 
@@ -456,12 +432,11 @@ class RFMOpenHarness:
                       selected_files: list[str] | None = None) -> None:
         if self._bundle is None:
             return
-        self._rfm_cur_path = cur_path
         self._rfm_selected_files = selected_files or []
         self._bundle.engine.cwd = cur_path
         try:
             from rfmOH_tools import update_rfm_state
-            update_rfm_state(cur_path, self._rfm_selected_files)
+            update_rfm_state(self._rfm_selected_files)
         except ImportError:
             pass
 
@@ -585,7 +560,7 @@ class RFMOpenHarness:
 
         if self._bundle is not None:
             rfm_state = _build_rfm_state_section(
-                getattr(self, "_rfm_cur_path", self._bundle.cwd),
+                self._bundle.engine.cwd,
                 getattr(self, "_rfm_selected_files", []),
             )
             self._bundle.engine.set_system_prompt(
