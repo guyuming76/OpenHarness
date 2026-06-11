@@ -381,6 +381,8 @@ class RFMOpenHarness:
             restore_tool_metadata = resolved["restore_tool_metadata"]
             if not params.get("model"):
                 params["model"] = resolved["model"]
+            if not params.get("system_prompt"):
+                params["system_prompt"] = resolved.get("system_prompt")
 
         self.init(
             cur_path=cur_path,
@@ -561,7 +563,8 @@ class RFMOpenHarness:
             )
         self._bundle.engine.set_system_prompt(self._base_system_prompt)
 
-        _register_rfm_tools(self._bundle.tool_registry)
+        _register_rfm_tools(self._bundle.tool_registry,
+                           compact=self._system_prompt_override is not None)
 
         console.print(
             f"[green]OpenHarness ready[/green] "
@@ -709,9 +712,9 @@ def _build_rfm_state_section(cur_path: str,
     return "\n".join(lines)
 
 
-def _register_rfm_tools(tool_registry) -> None:
+def _register_rfm_tools(tool_registry, *, compact: bool = False) -> None:
     try:
         from rfmOH_tools import register_tools
-        register_tools(tool_registry)
+        register_tools(tool_registry, compact=compact)
     except ImportError:
         pass

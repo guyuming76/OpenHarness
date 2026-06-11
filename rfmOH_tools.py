@@ -33,8 +33,13 @@ def update_rfm_state(cur_path: str, selected_files: list[str]) -> None:
     _selected_files = list(selected_files) if selected_files else []
 
 
-def register_tools(tool_registry) -> None:
-    """Register all rfm-specific tools into the given ToolRegistry."""
+def register_tools(tool_registry, *, compact: bool = False) -> None:
+    """Register all rfm-specific tools into the given ToolRegistry.
+
+    When *compact* is True (e.g. small local model with a minimal system
+    prompt), the rfm_bash tool is omitted so the model won't confuse it
+    with the standard bash tool.
+    """
     from openharness.tools.base import BaseTool, ToolExecutionContext, ToolResult
     from pydantic import BaseModel, Field
 
@@ -175,4 +180,5 @@ def register_tools(tool_registry) -> None:
     # ── Register all tools ───────────────────────────────────────────
     tool_registry.register(RfmCurrentDirTool())
     tool_registry.register(RfmSelectedFilesTool())
-    tool_registry.register(RfmBashTool())
+    if not compact:
+        tool_registry.register(RfmBashTool())
