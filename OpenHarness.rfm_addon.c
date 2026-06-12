@@ -47,9 +47,6 @@ const enum RFM_ADDON_TYPE addon_type = Global;
 static PyObject *py_oh_module = NULL;
 static PyObject *py_oh_instance = NULL;
 
-/* ── Context carried across OH builtin → cmdInterpretor switch ─────── */
-static gchar *oh_session_id = NULL;
-
 /* ── Ensure Python OH module & instance are ready ──────────────────── */
 static gboolean oh_ensure_python(void) {
     if (!Py_IsInitialized()) {
@@ -197,21 +194,26 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
 
     /* cwd: rfm_curPath is always up-to-date because set_rfm_curPath_internal()
      * calls both chdir() and g_setenv("rfm_curPath",…).  C's getenv() is
-     * NOT affected by the embedded-Python-env-caching issue. */
-    const char *cwd = getenv("rfm_curPath");
-    /* session-id only comes from --resume (set by cmdOpenHarness) */
-    const char *session_id = oh_session_id;
+     * NOT affected by the embedded-Python-env-caching issue.
+     *
+     * IMPORTANT: getenv() returns a pointer to the environment block which
+     * may be relocated by any setenv/putenv call (including from Python's
+     * os.environ).  We g_strdup here so the pointer stays valid across the
+     * sleep(3) and PyGILState_Ensure below. */
+    gchar *cwd_copy = getenv("rfm_curPath") ? g_strdup(getenv("rfm_curPath")) : NULL;
+    const char *cwd = cwd_copy;
+    /* session-id: --resume is now parsed by Python's CLI, always NULL here */
+    const char *session_id = NULL;
 
-    /* Extract selected files.  rfm's combine_command_with_selected_files_and_setenv
-     * calls setenv("RFM_SELECTED_FILES", path1\npath2\n..., 1) before dispatching
-     * to this callback.  C's getenv sees it, but Python's os.getenv / os.environ
-     * may cache a stale snapshot in embedded-Python mode.  Therefore, read it
-     * here in C and pass it to Python as an explicit argument. */
+    /* Extract selected files.  Same getenv caveat as cwd above. */
+    gchar *selected_files_copy = NULL;
     const char *selected_files_str = NULL;
     if (childAttribs) {
         const char *rfm_sel = getenv("RFM_SELECTED_FILES");
-        if (rfm_sel && rfm_sel[0] != '\0')
-            selected_files_str = rfm_sel;
+        if (rfm_sel && rfm_sel[0] != '\0') {
+            selected_files_copy = g_strdup(rfm_sel);
+            selected_files_str = selected_files_copy;
+        }
     }
 
     if (g_strcmp0(childAttribs->readlineResultString->str,"")!=0 && childAttribs->readlineResultString->str[0]!='/'){//这里判断命令不为空是因为 init_attr 用的是空命令。/开头的是 /session, /help 等命令
@@ -223,6 +225,8 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
             /* User pressed Ctrl+C during the 3-second wait — abort
              * before sending anything to the LLM backend. */
             sigaction(SIGINT, &sa_old, NULL);
+            g_free(cwd_copy);
+            g_free(selected_files_copy);
             return;
         }
     }
@@ -234,18 +238,56 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         PyErr_Print(); PyErr_Clear();
         PyGILState_Release(gstate);
         sigaction(SIGINT, &sa_old, NULL);
+        g_free(cwd_copy);
+        g_free(selected_files_copy);
         return;
     }
 
-    PyObject *pPrompt  = PyUnicode_FromString(prompt);
-    PyObject *pCwd     = cwd        ? PyUnicode_FromString(cwd)        : Py_None;
-    PyObject *pSessId  = session_id ? PyUnicode_FromString(session_id) : Py_None;
-    PyObject *pSelFiles = selected_files_str ? PyUnicode_FromString(selected_files_str) : Py_None;
+    /* Py_None fallback for every argument — a NULL argument to
+     * Py_BuildValue("O") causes Python 3.13 to return NULL with
+     * "SystemError: NULL object passed to Py_BuildValue".  Py_None
+     * is always safe. */
+    PyObject *pPrompt   = (prompt && prompt[0])
+                          ? PyUnicode_FromString(prompt) : Py_None;
+    PyObject *pCwd      = cwd        ? PyUnicode_FromString(cwd)        : Py_None;
+    PyObject *pSessId   = session_id ? PyUnicode_FromString(session_id) : Py_None;
+    PyObject *pSelFiles = selected_files_str
+                          ? PyUnicode_FromString(selected_files_str) : Py_None;
 
-    Py_INCREF(pCwd);
-    Py_INCREF(pSessId);
-    Py_INCREF(pSelFiles);
+    /* Bail if any PyUnicode_FromString failed (returns NULL) on
+     * non-NULL input — indicates invalid UTF-8 or OOM. */
+    if ((prompt && prompt[0] && !pPrompt) ||
+        (cwd && !pCwd) ||
+        (session_id && !pSessId) ||
+        (selected_files_str && !pSelFiles))
+    {
+        PyErr_Print(); PyErr_Clear();
+        Py_XDECREF(pPrompt); Py_XDECREF(pCwd);
+        Py_XDECREF(pSessId); Py_XDECREF(pSelFiles);
+        Py_DECREF(pProcess);
+        PyGILState_Release(gstate);
+        sigaction(SIGINT, &sa_old, NULL);
+        g_free(cwd_copy);
+        g_free(selected_files_copy);
+        return;
+    }
+
+    /* Py_BuildValue("O") INCREFs each stored object — no extra
+     * INCREF needed (the old code had three stray Py_INCREFs that
+     * caused reference leaks). */
     PyObject *pArgs = Py_BuildValue("(OOOO)", pPrompt, pCwd, pSessId, pSelFiles);
+    if (pArgs == NULL) {
+        PyErr_Print(); PyErr_Clear();
+        Py_DECREF(pPrompt); Py_DECREF(pCwd);
+        Py_DECREF(pSessId); Py_DECREF(pSelFiles);
+        Py_DECREF(pProcess);
+        PyGILState_Release(gstate);
+        sigaction(SIGINT, &sa_old, NULL);
+        g_free(cwd_copy);
+        g_free(selected_files_copy);
+        return;
+    }
+
     PyObject *pResult = PyObject_Call(pProcess, pArgs, NULL);
     if (PyErr_Occurred()) { PyErr_Print(); PyErr_Clear(); }
 
@@ -263,6 +305,9 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     Py_DECREF(pSessId);
     Py_DECREF(pSelFiles);
 
+    g_free(cwd_copy);
+    g_free(selected_files_copy);
+
     PyGILState_Release(gstate);
 
     /* Execute any pending bash command queued by Python rfm_bash tool.
@@ -277,7 +322,6 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         //ResumeReadInput();
     } else {
         /* /quit: switch back to default bash cmdInterpretor */
-        g_free(oh_session_id); oh_session_id = NULL;
         save_current_history();
         snprintf(rfm_historyFile_ParentDirectory, sizeof(rfm_historyFile_ParentDirectory),
                  getenv("HOME"));
@@ -318,26 +362,19 @@ static void cmdOpenHarness(wordexp_t *parsed_msg,
     (void)readline_result_string_after_file_name_substitution;
     (void)childAttribs;
 
-    /* ── Parse --resume from wordexp-parsed args ───────────────────── */
-    g_free(oh_session_id);
-    oh_session_id = NULL;
-
-    /* Build a g_strv of remaining (non-flag) args to pass as prompt.
-     * e.g. "oh --resume s" → prompt "" */
-    GPtrArray *prompt_args = g_ptr_array_new();
-
+    /* ── Build prompt string directly from remaining args.
+     *     Python's process_prompt() uses shlex.split() + _ensure_init_from_cli()
+     *     to parse CLI flags (--resume, -c, etc.) — no need to pre-parse in C. ── */
+    GString *prompt_buf = g_string_new("");
     for (size_t i = 1; i < parsed_msg->we_wordc; i++) {
         if (g_strcmp0(parsed_msg->we_wordv[i], "--cwd") == 0) {
             g_warning("%s", OH_CWD_WARNING);
-            g_ptr_array_free(prompt_args, TRUE);
+            g_string_free(prompt_buf, TRUE);
             return;
         }
-        if (g_strcmp0(parsed_msg->we_wordv[i], "--resume") == 0 && i + 1 < parsed_msg->we_wordc) {
-            oh_session_id = g_strdup(parsed_msg->we_wordv[i + 1]);
-            i++;
-        } else {
-            g_ptr_array_add(prompt_args, parsed_msg->we_wordv[i]);
-        }
+        if (i > 1)
+            g_string_append_c(prompt_buf, ' ');
+        g_string_append(prompt_buf, parsed_msg->we_wordv[i]);
     }
 
     /* ── Switch to OH cmdInterpretor ──────────────────────────────── */
@@ -349,22 +386,15 @@ static void cmdOpenHarness(wordexp_t *parsed_msg,
     Addon_Prompt = g_strdup("oh");
     current_stdin_cmd_interpretor_pointer = &(addon_stdin_cmd_interpretors[0]);
 
-    /* ── Init: call oh_process_prompt with remaining args as prompt.
+    /* ── Init: call oh_process_prompt with CLI args as prompt.
      *    Python's process_prompt detects "-c" → continue_session,
-     *    empty prompt → eager init (prints "OpenHarness ready …"). ── */
+     *    "--resume ID" → resume session, empty → eager init. ── */
     {
         RFM_ChildAttribs *init_attrs = calloc(1, sizeof(RFM_ChildAttribs));
-        if (prompt_args->len > 0) {
-            gchar *prompt_str = g_strjoinv(" ", (gchar **)prompt_args->pdata);
-            init_attrs->readlineResultString = g_string_new(prompt_str);
-            g_free(prompt_str);
-        } else {
-            init_attrs->readlineResultString = g_string_new("");
-        }
+        init_attrs->readlineResultString = prompt_buf;  /* hand over ownership */
         oh_process_prompt(init_attrs);
         g_string_free(init_attrs->readlineResultString, TRUE);
     }
-    g_ptr_array_free(prompt_args, TRUE);
 }
 
 /* ── check_cmd_interpretor_switch_or_effective_cmd_interpretor ─────────
