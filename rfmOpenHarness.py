@@ -240,16 +240,16 @@ class RFMOpenHarness:
     def process_prompt(
         self,
         prompt: str,
-        cwd: str | None = None,
         selected_files_str: str | None = None,
     ) -> bool:
         """Process one turn of dialogue.  Called from C's oh_process_prompt.
 
         Returns True to continue OH, False to quit back to rfm bash prompt.
 
-        rfm context (cwd, selected files) is passed as explicit arguments
-        from C code rather than via environment variables, because Python's
-        os.environ / os.getenv can return stale cached values in embedded mode.
+        rfm selected files are passed as an explicit argument from C code
+        rather than via environment variables, because Python's os.environ
+        may cache stale values in embedded mode.  cwd is obtained directly
+        via os.getcwd() since rfm calls chdir() on directory changes.
         """
         from rich.console import Console
         console = Console(force_terminal=True)
@@ -267,7 +267,6 @@ class RFMOpenHarness:
 
         # Empty prompt: just init / continue (CLI mode)
         if not prompt:
-            _debug_log(f"empty prompt, cwd={cwd!r}")
             restore_messages = self._ensure_init_from_cli([])
             if restore_messages and self._loop is not None:
                 self._loop.run_until_complete(self._async_replay_messages(restore_messages))
@@ -289,9 +288,8 @@ class RFMOpenHarness:
 
         # Sync rfm state before each turn (selected files may have changed)
         if self._bundle is not None:
-            cur = cwd or os.getcwd()
             self.set_rfm_state(
-                cur,
+                os.getcwd(),
                 getattr(self, "_pending_selected_files", []) or [],
             )
 

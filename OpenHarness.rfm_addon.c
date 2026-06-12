@@ -192,18 +192,10 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     if (childAttribs && childAttribs->readlineResultString)
         prompt = childAttribs->readlineResultString->str;
 
-    /* cwd: rfm_curPath is always up-to-date because set_rfm_curPath_internal()
-     * calls both chdir() and g_setenv("rfm_curPath",…).  C's getenv() is
-     * NOT affected by the embedded-Python-env-caching issue.
-     *
-     * IMPORTANT: getenv() returns a pointer to the environment block which
-     * may be relocated by any setenv/putenv call (including from Python's
-     * os.environ).  We g_strdup here so the pointer stays valid across the
-     * sleep(3) and PyGILState_Ensure below. */
-    gchar *cwd_copy = getenv("rfm_curPath") ? g_strdup(getenv("rfm_curPath")) : NULL;
-    const char *cwd = cwd_copy;
-
-    /* Extract selected files.  Same getenv caveat as cwd above. */
+    /* Extract selected files.  getenv() returns a pointer to the
+     * environment block which may be relocated by any setenv/putenv
+     * call (including from Python's os.environ).  We g_strdup here
+     * so the pointer stays valid across sleep(3) and PyGILState_Ensure. */
     gchar *selected_files_copy = NULL;
     const char *selected_files_str = NULL;
     if (childAttribs) {
@@ -223,7 +215,6 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
             /* User pressed Ctrl+C during the 3-second wait — abort
              * before sending anything to the LLM backend. */
             sigaction(SIGINT, &sa_old, NULL);
-            g_free(cwd_copy);
             g_free(selected_files_copy);
             return;
         }
@@ -236,7 +227,6 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
         PyErr_Print(); PyErr_Clear();
         PyGILState_Release(gstate);
         sigaction(SIGINT, &sa_old, NULL);
-        g_free(cwd_copy);
         g_free(selected_files_copy);
         return;
     }
@@ -247,38 +237,34 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
      * is always safe. */
     PyObject *pPrompt   = (prompt && prompt[0])
                           ? PyUnicode_FromString(prompt) : Py_None;
-    PyObject *pCwd      = cwd        ? PyUnicode_FromString(cwd)        : Py_None;
     PyObject *pSelFiles = selected_files_str
                           ? PyUnicode_FromString(selected_files_str) : Py_None;
 
     /* Bail if any PyUnicode_FromString failed (returns NULL) on
      * non-NULL input — indicates invalid UTF-8 or OOM. */
     if ((prompt && prompt[0] && !pPrompt) ||
-        (cwd && !pCwd) ||
         (selected_files_str && !pSelFiles))
     {
         PyErr_Print(); PyErr_Clear();
-        Py_XDECREF(pPrompt); Py_XDECREF(pCwd);
+        Py_XDECREF(pPrompt);
         Py_XDECREF(pSelFiles);
         Py_DECREF(pProcess);
         PyGILState_Release(gstate);
         sigaction(SIGINT, &sa_old, NULL);
-        g_free(cwd_copy);
         g_free(selected_files_copy);
         return;
     }
 
     /* Py_BuildValue("O") INCREFs each stored object — no extra
      * INCREF needed. */
-    PyObject *pArgs = Py_BuildValue("(OOO)", pPrompt, pCwd, pSelFiles);
+    PyObject *pArgs = Py_BuildValue("(OO)", pPrompt, pSelFiles);
     if (pArgs == NULL) {
         PyErr_Print(); PyErr_Clear();
-        Py_DECREF(pPrompt); Py_DECREF(pCwd);
+        Py_DECREF(pPrompt);
         Py_DECREF(pSelFiles);
         Py_DECREF(pProcess);
         PyGILState_Release(gstate);
         sigaction(SIGINT, &sa_old, NULL);
-        g_free(cwd_copy);
         g_free(selected_files_copy);
         return;
     }
@@ -296,10 +282,8 @@ static void oh_process_prompt(RFM_ChildAttribs *childAttribs) {
     Py_DECREF(pArgs);
     Py_DECREF(pProcess);
     Py_DECREF(pPrompt);
-    Py_DECREF(pCwd);
     Py_DECREF(pSelFiles);
 
-    g_free(cwd_copy);
     g_free(selected_files_copy);
 
     PyGILState_Release(gstate);
