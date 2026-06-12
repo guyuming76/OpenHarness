@@ -241,7 +241,6 @@ class RFMOpenHarness:
         self,
         prompt: str,
         cwd: str | None = None,
-        session_id: str | None = None,
         selected_files_str: str | None = None,
     ) -> bool:
         """Process one turn of dialogue.  Called from C's oh_process_prompt.
@@ -268,11 +267,8 @@ class RFMOpenHarness:
 
         # Empty prompt: just init / continue (CLI mode)
         if not prompt:
-            cli_args = []
-            if session_id:
-                cli_args.extend(["--resume", session_id])
-            _debug_log(f"empty prompt, cwd={cwd!r} session_id={session_id!r} cli_args={cli_args!r}")
-            restore_messages = self._ensure_init_from_cli(cli_args)
+            _debug_log(f"empty prompt, cwd={cwd!r}")
+            restore_messages = self._ensure_init_from_cli([])
             if restore_messages and self._loop is not None:
                 self._loop.run_until_complete(self._async_replay_messages(restore_messages))
             return True
@@ -284,17 +280,12 @@ class RFMOpenHarness:
                 cli_args = shlex.split(prompt)
             except ValueError:
                 cli_args = prompt.split()
-            if session_id:
-                cli_args.extend(["--resume", session_id])
             self._ensure_init_from_cli(cli_args)
             return True
 
         # Everything else: delegate to handle_line (OH commands + messages)
         if self._bundle is None:
-            cli_args = []
-            if session_id:
-                cli_args.extend(["--resume", session_id])
-            self._ensure_init_from_cli(cli_args)
+            self._ensure_init_from_cli([])
 
         # Sync rfm state before each turn (selected files may have changed)
         if self._bundle is not None:
