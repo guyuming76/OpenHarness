@@ -277,7 +277,7 @@ class OpenAICompatibleClient:
         self._client = AsyncOpenAI(**kwargs)
 
     async def close(self) -> None:
-        """Close the underlying HTTP client and release connection pool resources."""
+        """Close the underlying HTTP client."""
         await self._client.close()
 
     async def stream_message(self, request: ApiMessageRequest) -> AsyncIterator[ApiStreamEvent]:

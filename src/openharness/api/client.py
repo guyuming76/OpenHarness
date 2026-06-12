@@ -151,7 +151,7 @@ class AnthropicApiClient:
         return AsyncAnthropic(**kwargs)
 
     async def close(self) -> None:
-        """Close the underlying HTTP client and release connection pool resources."""
+        """Close the underlying HTTP client."""
         await self._client.close()
 
     def _refresh_client_auth(self) -> None:
