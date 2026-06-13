@@ -330,7 +330,7 @@ class RFMOpenHarness:
         cur_path = os.getcwd() or os.environ.get("HOME") or "/"
         _debug_log(f"args={args!r} getcwd()={cur_path!r}")
 
-        from openharness.services.session_storage import resolve_session_params
+        from openharness.cli import resolve_session_params
 
         resolved = resolve_session_params(
             cwd=cur_path,
